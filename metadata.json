@@ -1,0 +1,5 @@
+{
+  "name": "AIRMINER",
+  "description": "Advanced XRPL speed-based mining platform with multi-miner management and real-time rewards.",
+  "requestFramePermissions": []
+}

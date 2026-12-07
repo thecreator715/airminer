@@ -1,0 +1,11 @@
+#!/bin/sh
+# Builds the static site and publishes it to the gh-pages branch.
+set -e
+VITE_STATIC=1 npx vite build --base=./ --outDir=build/pages --emptyOutDir
+touch build/pages/.nojekyll
+REMOTE=$(git remote get-url origin)
+cd build/pages
+git init -q -b gh-pages
+git add -A
+git commit -qm "Deploy site"
+git push -f "$REMOTE" gh-pages

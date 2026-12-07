@@ -1,0 +1,169 @@
+/**
+ * LUMA payouts. The signing key lives only in this server's environment.
+ * The server never trusts an amount from the browser: it works out the most a wallet can
+ * have earned from what is on the ledger, and pays min(requested, that).
+ */
+import fs from "fs";
+import path from "path";
+import type { Express } from "express";
+import { Client, Wallet, xrpToDrops, dropsToXrp, convertStringToHex, isValidClassicAddress } from "xrpl";
+
+export const GENESIS = "rrsJ6WLyS4rUYJPfiT6gEnH8VbBz37VbMC";
+const NODES = process.env.LUMA_NODES?.split(",") ?? ["wss://luma-node.aixalpha.workers.dev", "wss://node.starsky-luma.org", "wss://node.lumanetwork.org"];
+export const MINER_PRICE = 10;
+export const PURCHASE_MEMO = "AIRMINER_PURCHASE";
+const PAYOUT_MEMO = "AIRMINER_PAYOUT";
+const RATE = 0.25625 / 31536000;          // same rate the app displays
+const MAX_MBPS = 100;                     // ceiling per miner, boosts included
+export const PER_MINER_PER_SEC = MAX_MBPS * 0.5 * RATE;
+const MAX_WINDOW_S = 7 * 86400;           // unclaimed time counted at most
+const COOLDOWN_MS = 5 * 60 * 1000;
+const FILE = path.join(process.cwd(), "luma-payouts.json");
+
+export type Asset = "LUMA" | "USD";
+type State = Record<string, Partial<Record<Asset, number>>>;
+
+const loadState = (): State => {
+  if (!fs.existsSync(FILE)) return {};
+  // A corrupt file must stop payouts, not silently reset everyone's clock.
+  return JSON.parse(fs.readFileSync(FILE, "utf8"));
+};
+const saveState = (s: State) => {
+  fs.writeFileSync(FILE + ".tmp", JSON.stringify(s, null, 2));
+  fs.renameSync(FILE + ".tmp", FILE);
+};
+
+/** Miners a wallet is entitled to: one free miner, plus one per MINER_PRICE paid with the purchase memo. */
+export function entitlement(txs: any[], address: string) {
+  const memoHex = convertStringToHex(PURCHASE_MEMO).toUpperCase();
+  let paid = 0;
+  let since = Infinity;
+  for (const row of txs) {
+    const tx = row.tx_json || row.tx;
+    const meta = row.meta;
+    if (!tx || meta?.TransactionResult !== "tesSUCCESS") continue;
+    const date = tx.date ? (tx.date + 946684800) * 1000 : Infinity;
+    if (tx.TransactionType === "NFTokenMint" && tx.Account === address) since = Math.min(since, date);
+    if (tx.TransactionType !== "Payment" || tx.Account !== address || tx.Destination !== GENESIS) continue;
+    if (!tx.Memos?.some((m: any) => m.Memo?.MemoType?.toUpperCase() === memoHex)) continue;
+    const delivered = meta.delivered_amount ?? tx.Amount ?? tx.DeliverMax;
+    if (typeof delivered === "string") paid += Number(dropsToXrp(delivered));
+  }
+  return { miners: 1 + Math.floor((paid + 1e-9) / MINER_PRICE), since };
+}
+
+export function maxPayable(miners: number, fromMs: number, nowMs: number) {
+  const seconds = Math.min(MAX_WINDOW_S, Math.max(0, (nowMs - fromMs) / 1000));
+  return miners * PER_MINER_PER_SEC * seconds;
+}
+
+async function connect() {
+  let last: unknown;
+  for (const url of NODES) {
+    const c = new Client(url, { connectionTimeout: 7000 });
+    try { await c.connect(); return c; } catch (e) { last = e; }
+  }
+  throw new Error(`No LUMA node reachable: ${(last as Error)?.message}`);
+}
+
+async function history(c: Client, account: string) {
+  const out: any[] = [];
+  let marker: unknown;
+  for (let page = 0; page < 10; page++) {
+    const r: any = await c.request({ command: "account_tx", account, limit: 200, marker } as any);
+    out.push(...(r.result.transactions || []));
+    marker = r.result.marker;
+    if (!marker) break;
+  }
+  return out;
+}
+
+async function usdPrice(c: Client): Promise<number | null> {
+  try {
+    const r: any = await c.request({ command: "amm_info", asset: { currency: "XRP" }, asset2: { currency: "USD", issuer: GENESIS } } as any);
+    const price = Number(r.result.amm.amount2.value) / Number(dropsToXrp(r.result.amm.amount));
+    return Number.isFinite(price) && price > 0 ? price : null;
+  } catch { return null; }
+}
+
+const busy = new Set<string>();
+// Payouts are signed one at a time so they never race for the same account sequence.
+let queue: Promise<unknown> = Promise.resolve();
+const serial = <T>(fn: () => Promise<T>): Promise<T> => {
+  const next = queue.then(fn, fn);
+  queue = next.catch(() => {});
+  return next;
+};
+
+export function mountLuma(app: Express) {
+  const seed = process.env.LUMA_PAYOUT_SEED;
+
+  app.get("/api/luma/status", (_req, res) => {
+    let address: string | null = null;
+    try { if (seed) address = Wallet.fromSeed(seed).address; } catch { /* bad seed */ }
+    res.json({ ready: !!address && address !== GENESIS, address });
+  });
+
+  app.post("/api/luma/collect", async (req, res) => {
+    const { address, asset, amount } = req.body || {};
+    if (typeof address !== "string" || !isValidClassicAddress(address)) return res.status(400).json({ error: "Invalid address" });
+    if (asset !== "LUMA" && asset !== "USD") return res.status(400).json({ error: "LUMA collects LUMA and USD only" });
+    const requested = Number(amount);
+    if (!Number.isFinite(requested) || requested <= 0) return res.status(400).json({ error: "Invalid amount" });
+    if (!seed) return res.status(503).json({ error: "LUMA payouts are not switched on yet (LUMA_PAYOUT_SEED is not set on the server)." });
+    if (busy.has(address)) return res.status(409).json({ error: "A collection for this wallet is already running" });
+    busy.add(address);
+    let client: Client | null = null;
+    try {
+      const payer = Wallet.fromSeed(seed);
+      // USD sent by its issuer is newly minted USD; a payout wallet must hold its funds instead.
+      if (payer.address === GENESIS) return res.status(503).json({ error: "Payout wallet must not be the genesis (USD issuer) wallet." });
+      client = await connect();
+      const c = client;
+      await serial(async () => {
+        const state = loadState();
+        const now = Date.now();
+        const last = state[address]?.[asset];
+        if (last && now - last < COOLDOWN_MS) return res.status(429).json({ error: "Collected recently. Wait 5 minutes." });
+
+        const { miners, since } = entitlement(await history(c, address), address);
+        if (!Number.isFinite(since)) return res.status(403).json({ error: "No miner has been minted by this wallet on LUMA." });
+        let max = maxPayable(miners, last ?? since, now);
+        if (asset === "USD") {
+          const price = await usdPrice(c);
+          if (!price) return res.status(503).json({ error: "No LUMA/USD price available right now." });
+          max *= price;
+        }
+        const pay = Math.floor(Math.min(requested, max) * 1e6) / 1e6;
+        if (pay < 0.000001) return res.status(400).json({ error: "Nothing to collect yet." });
+
+        const tx = await c.autofill({
+          TransactionType: "Payment",
+          Account: payer.address,
+          Destination: address,
+          Amount: asset === "LUMA" ? xrpToDrops(pay.toFixed(6)) : { currency: "USD", issuer: GENESIS, value: pay.toFixed(6) },
+          Memos: [{ Memo: { MemoType: convertStringToHex(PAYOUT_MEMO), MemoData: convertStringToHex(asset) } }],
+        } as any);
+        const signed = payer.sign(tx);
+
+        // Start the clock before submitting: if the outcome is unknown we must not pay twice.
+        state[address] = { ...state[address], [asset]: now };
+        saveState(state);
+        const done: any = await c.submitAndWait(signed.tx_blob);
+        const result = done.result.meta?.TransactionResult;
+        if (result !== "tesSUCCESS") {
+          state[address][asset] = last;
+          saveState(state);
+          return res.status(502).json({ error: `Payout failed: ${result}` });
+        }
+        res.json({ paid: pay, hash: signed.hash });
+      });
+    } catch (e: any) {
+      console.error("LUMA collect failed:", e);
+      if (!res.headersSent) res.status(502).json({ error: e?.message || "Payout failed" });
+    } finally {
+      busy.delete(address);
+      client?.disconnect().catch(() => {});
+    }
+  });
+}
