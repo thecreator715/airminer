@@ -1,4 +1,6 @@
 import io from 'socket.io-client';
+import { isUsdActive } from './chain/activation';
+import { UsdActivation } from './ui/activation';
 import React, { useState, useEffect, useRef } from 'react';
 import { Client, Wallet, xrpToDrops, dropsToXrp, convertStringToHex } from 'xrpl';
 import { 
@@ -1557,7 +1559,7 @@ export default function App() {
                         const reward = (hashPower * elapsed * EARNING_RATE_PER_SEC * effectiveMultiplier);
                         const airReward = IS_LUMA ? 0 : (totalSpeed * elapsed * (100 / 86400));
                         const rlusdPrice = ammInfoRlusdRef.current ? (Number(ammInfoRlusdRef.current.amount2.value) / (Number(ammInfoRlusdRef.current.amount) / 1000000)) : (IS_LUMA ? 0 : 1.0);
-                        const rlusdReward = reward * rlusdPrice;
+                        const rlusdReward = isUsdActive(miner.walletAddress) ? reward * rlusdPrice : 0;
                         
                         return {
                             ...miner,
@@ -1654,7 +1656,7 @@ export default function App() {
               const airReward = IS_LUMA ? 0 : (totalSpeed * (100 / 86400));
               
               const rlusdPrice = ammInfoRlusdRef.current ? (Number(ammInfoRlusdRef.current.amount2.value) / (Number(ammInfoRlusdRef.current.amount) / 1000000)) : (IS_LUMA ? 0 : 1.0);
-              const rlusdReward = reward * rlusdPrice;
+              const rlusdReward = isUsdActive(miner.walletAddress) ? reward * rlusdPrice : 0;
               
               return {
                             ...miner,
@@ -8154,7 +8156,7 @@ export default function App() {
           { label: 'Ready to collect', value: walletMiners.reduce((a, m) => a + m.accumulatedXrp, 0).toFixed(6), unit: CHAIN.native },
         ]} />
         {(currentPage === 'dashboard' || currentPage === 'wallets') && (
-          <div className="mb-6 empty:mb-0"><LumaImport hasWallets={wallets.length > 0} onImport={(list) => { setWallets(list); setActiveWalletIndex(0); }} /></div>
+          <div className="mb-6 empty:mb-0"><UsdActivation address={activeWalletIndex !== null ? wallets[activeWalletIndex]?.address : undefined} seed={activeWalletIndex !== null ? wallets[activeWalletIndex]?.seed : undefined} /><LumaImport hasWallets={wallets.length > 0} onImport={(list) => { setWallets(list); setActiveWalletIndex(0); }} /></div>
         )}
         <AnimatePresence mode="wait">
           {currentPage === 'dashboard' && (

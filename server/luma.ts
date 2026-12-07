@@ -52,6 +52,21 @@ export function entitlement(txs: any[], address: string) {
   return { miners: 1 + Math.floor((paid + 1e-9) / MINER_PRICE), since };
 }
 
+export const ACTIVATION_FEE = 25;
+
+/** USD rewards need a one-time 25 LUMA activation payment from the wallet. */
+export function usdActivated(txs: any[], address: string) {
+  const memoHex = convertStringToHex("AIRMINER_USD_ACTIVATE").toUpperCase();
+  return txs.some((row) => {
+    const tx = row.tx_json || row.tx;
+    const delivered = row.meta?.delivered_amount ?? tx?.Amount ?? tx?.DeliverMax;
+    return row.meta?.TransactionResult === "tesSUCCESS" && tx?.TransactionType === "Payment"
+      && tx.Account === address && tx.Destination === GENESIS
+      && tx.Memos?.some((m: any) => m.Memo?.MemoType?.toUpperCase() === memoHex)
+      && typeof delivered === "string" && Number(dropsToXrp(delivered)) >= ACTIVATION_FEE;
+  });
+}
+
 export function maxPayable(miners: number, fromMs: number, nowMs: number) {
   const seconds = Math.min(MAX_WINDOW_S, Math.max(0, (nowMs - fromMs) / 1000));
   return miners * PER_MINER_PER_SEC * seconds;
@@ -126,10 +141,12 @@ export function mountLuma(app: Express) {
         const last = state[address]?.[asset];
         if (last && now - last < COOLDOWN_MS) return res.status(429).json({ error: "Collected recently. Wait 5 minutes." });
 
-        const { miners, since } = entitlement(await history(c, address), address);
+        const txs = await history(c, address);
+        const { miners, since } = entitlement(txs, address);
         if (!Number.isFinite(since)) return res.status(403).json({ error: "No miner has been minted by this wallet on LUMA." });
         let max = maxPayable(miners, last ?? since, now);
         if (asset === "USD") {
+          if (!usdActivated(txs, address)) return res.status(403).json({ error: "Activate USD first (one-time 25 LUMA)." });
           const price = await usdPrice(c);
           if (!price) return res.status(503).json({ error: "No LUMA/USD price available right now." });
           max *= price;
