@@ -244,7 +244,7 @@ export default function App() {
   const [wallets, setWallets] = useState<WalletData[]>([]);
   const [miners, setMiners] = useState<MinerData[]>([]);
   const [totalOracleNFTs, setTotalOracleNFTs] = useState(0);
-  const [totalPlatformNFTs, setTotalPlatformNFTs] = useState(0);
+  const [, setTotalPlatformNFTs] = useState(0);
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
   const [activeWalletIndex, setActiveWalletIndex] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -8326,10 +8326,10 @@ export default function App() {
                   <div className="absolute top-0 right-0 p-2 lg:p-4 opacity-5 group-hover:opacity-10 transition-opacity">
                     <Cpu size={60} className="lg:w-20 lg:h-20" />
                   </div>
-                  <span className="text-[10px] lg:text-xs font-bold text-slate-500 uppercase tracking-widest">Platform Miners & Air Nodes</span>
+                  <span className="text-[10px] lg:text-xs font-bold text-slate-500 uppercase tracking-widest">Platform Miners</span>
                   <div className="flex items-baseline gap-1 lg:gap-2 mt-1 lg:mt-2">
-                    <span className="text-2xl lg:text-4xl font-black text-white tabular-nums">{totalPlatformNFTs}</span>
-                    <span className="text-[10px] lg:text-sm font-bold text-slate-500">Minted</span>
+                    <span className="text-2xl lg:text-4xl font-black text-white tabular-nums">{miners.filter(m => m.walletAddress === activeWallet?.address && (m.minerType === 'platform' || !m.minerType)).length}</span>
+                    <span className="text-[10px] lg:text-sm font-bold text-slate-500">Minted · {miners.filter(m => m.walletAddress === activeWallet?.address && m.minerType === 'air-node').length} Air Nodes</span>
                   </div>
                 </div>
 
