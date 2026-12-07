@@ -27,6 +27,16 @@ export class ChainClient extends Client {
     const raw = this.request.bind(this) as (req: any) => Promise<any>;
     (this as any).request = async (req: any) => {
       const res = await raw(req);
+      // account_nfts returns one page (100 by default); follow the marker so large wallets are counted in full.
+      if (req?.command === 'account_nfts' && !req.marker && !req.limit) {
+        let marker = res?.result?.marker;
+        while (marker) {
+          const page = await raw({ ...req, marker });
+          res.result.account_nfts.push(...page.result.account_nfts);
+          marker = page.result.marker;
+        }
+        delete res.result.marker;
+      }
       if (req?.command === 'account_tx') {
         for (const row of res?.result?.transactions ?? []) {
           const t = row.tx_json;
