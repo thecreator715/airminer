@@ -6111,7 +6111,7 @@ export default function App() {
                     const receipt = storageKey(`airminer_node_fee_${activeWallet.address}_${node.id}`);
                     const fee = localStorage.getItem(receipt) ? 0 : (node.connectionFee || 0);
                     const noKey = !(node.seed || masterNodes.find(n => n.id === node.id)?.seed);
-                    if (fee > 0 && !window.confirm(`Join ${node.name}?\n\nThis sends ${fee} AIR to the node. It is not refunded.${noKey ? '\n\nThis device does not hold the node key, so AIR rewards cannot be paid out from here.' : ''}`)) return;
+                    if (fee > 0 && !window.confirm(`Join ${node.name}?\n\n${activeWallet.address === AIR_ISSUER ? `This wallet issues AIR, so ${fee} new AIR is created and sent to the node.` : `This sends ${fee} AIR to the node.`} It is not refunded.${noKey ? '\n\nThis device does not hold the node key, so AIR rewards cannot be paid out from here.' : ''}`)) return;
                     setIsConnecting(true);
                     
                     const client = new ChainClient(nodeUrl());
@@ -6120,9 +6120,22 @@ export default function App() {
                       const userWallet = Wallet.fromSeed(activeWallet.seed);
 
                       if (fee > 0) {
-                         const lines: any = await client.request({ command: 'account_lines', account: userWallet.address, peer: AIR_ISSUER });
-                         const held = Number(lines.result.lines.find((l: any) => l.currency === AIR_CURRENCY)?.balance || 0);
-                         if (held < fee) throw new Error(`Joining needs ${fee} AIR and this wallet has ${held}. Nothing was sent.`);
+                         // The AIR issuer holds none of its own token; what it sends is newly issued, so there is no balance to check.
+                         if (userWallet.address !== AIR_ISSUER) {
+                           const all: any[] = [];
+                           let marker: unknown;
+                           do {
+                             const r: any = await client.request({ command: 'account_lines', account: userWallet.address, limit: 400, marker });
+                             all.push(...r.result.lines);
+                             marker = r.result.marker;
+                           } while (marker);
+                           const air = all.filter(l => l.currency === AIR_CURRENCY);
+                           const held = Number(air.find(l => l.account === AIR_ISSUER)?.balance || 0);
+                           if (held < fee) {
+                             const other = air.filter(l => l.account !== AIR_ISSUER && Number(l.balance) > 0).map(l => `${Number(l.balance).toLocaleString()} from ${l.account}`);
+                             throw new Error(`Checked wallet ${userWallet.address}. Joining needs ${fee} AIR issued by ${AIR_ISSUER}, and it holds ${held.toLocaleString()} of that.${other.length ? ` Its other AIR (${other.join(', ')}) is a different token with the same name.` : ''} Nothing was sent.`);
+                           }
+                         }
                          setTxModal({ isOpen: true, status: 'processing', message: `Paying ${node.connectionFee} AIR Connection Fee...` });
                          const feeTx: any = {
                            TransactionType: 'Payment',
@@ -10579,7 +10592,7 @@ export default function App() {
                 <div className="flex flex-col items-center">
                   <XCircle size={60} className="text-rose-500 mb-6" />
                   <h2 className="text-2xl font-black text-white mb-2 tracking-tight">Transaction Failed</h2>
-                  <p className="text-slate-500 mb-8">{txModal.message}</p>
+                  <p className="text-slate-500 mb-8 break-words w-full text-center">{txModal.message}</p>
                   <button 
                     onClick={() => setTxModal(prev => ({ ...prev, isOpen: false }))}
                     className="w-full py-4 bg-white/5 text-white rounded-2xl font-black border border-white/10"
