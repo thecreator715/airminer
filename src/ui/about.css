@@ -1,4 +1,4 @@
-.ab{--line:rgba(148,163,184,.14);--soft:#94a3b8;--accent:#38bdf8;display:flex;flex-direction:column;gap:88px;color:var(--soft);min-width:0;padding-bottom:20px;container-type:inline-size}
+.ab{--line:rgba(148,163,184,.14);--soft:#94a3b8;--accent:#38bdf8;display:flex;flex-direction:column;gap:88px;color:var(--soft);min-width:0;padding-bottom:20px}
 .ab h1,.ab h2,.ab h3,.ab b,.ab strong,.ab dd,.ab summary{color:#f8fafc}
 .ab p{font-size:14px;line-height:1.65}
 .ab small{display:block;font-size:12px;color:#64748b}
@@ -11,7 +11,7 @@
 .ab-hero::before{content:'';position:absolute;inset:0;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:44px 44px;opacity:.4;-webkit-mask-image:radial-gradient(ellipse at 70% 30%,#000,transparent 70%);mask-image:radial-gradient(ellipse at 70% 30%,#000,transparent 70%)}
 .ab-hero>*{position:relative;min-width:0}
 .ab-pill{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:99px;border:1px solid rgba(56,189,248,.3);background:rgba(56,189,248,.08);color:#7dd3fc;font-size:12px;font-weight:600}
-.ab h1{font-size:clamp(36px,6cqw,64px);font-weight:800;letter-spacing:-.04em;line-height:1.05;margin:22px 0 18px}
+.ab h1{font-size:clamp(36px,5vw,64px);font-weight:800;letter-spacing:-.04em;line-height:1.05;margin:22px 0 18px}
 .ab h1 em{font-style:normal;background:linear-gradient(95deg,#38bdf8,#818cf8);-webkit-background-clip:text;background-clip:text;color:transparent}
 .ab .ab-lead{font-size:17px;max-width:500px}
 .ab-cta{display:flex;flex-wrap:wrap;gap:12px;margin:28px 0 24px}
@@ -22,7 +22,7 @@
 .ab-trust li{display:flex;align-items:center;gap:6px}
 .ab-trust svg,.ab-cards li svg{color:#34d399;flex:none}
 
-.ab-console{padding:22px;border-radius:20px;border:1px solid rgba(148,163,184,.2);background:rgba(10,14,24,.85);box-shadow:0 40px 80px -40px rgba(56,189,248,.5),inset 0 1px 0 rgba(255,255,255,.06);backdrop-filter:blur(12px)}
+.ab-console{padding:22px;border-radius:20px;border:1px solid rgba(148,163,184,.2);background:rgba(10,14,24,.85);box-shadow:0 40px 80px -40px rgba(56,189,248,.5),inset 0 1px 0 rgba(255,255,255,.06)}
 .ab-console-bar{display:flex;justify-content:space-between;gap:10px;font-size:12px;padding-bottom:14px;margin-bottom:16px;border-bottom:1px solid var(--line)}
 .ab-console-bar span{display:flex;align-items:center;gap:8px;color:#f1f5f9;font-weight:600}
 .ab-console-bar i{width:7px;height:7px;border-radius:99px;background:#34d399;box-shadow:0 0 10px #34d399}
@@ -37,7 +37,7 @@
 
 .ab-title{text-align:center;max-width:640px;margin:0 auto 36px}
 .ab-title span{display:block;font-size:12px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin-bottom:10px}
-.ab h2{font-size:clamp(26px,3.6cqw,38px);font-weight:750;letter-spacing:-.03em;line-height:1.15}
+.ab h2{font-size:clamp(26px,3vw,38px);font-weight:750;letter-spacing:-.03em;line-height:1.15}
 .ab-title p{margin-top:12px}
 
 .ab-flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px}
@@ -76,7 +76,7 @@
 .ab-token .ab-title span{color:#34d399}
 .ab-token dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));max-width:760px;margin:0 auto;text-align:center}
 .ab-token dl>div+div{border-left:1px solid var(--line)}
-.ab-token dd{font-size:clamp(28px,5cqw,46px);font-weight:750;letter-spacing:-.03em}
+.ab-token dd{font-size:clamp(28px,4vw,46px);font-weight:750;letter-spacing:-.03em}
 .ab-token dt{font-size:12px}
 
 .ab-faq{width:100%;max-width:780px;margin:0 auto}
@@ -91,15 +91,22 @@
 .ab-end>svg{color:#a5b4fc}
 .ab-end .ab-btn{margin-top:8px}
 
-@container (max-width:900px){
+@media (max-width:1180px){
   .ab-hero{grid-template-columns:minmax(0,1fr);padding:36px 24px;gap:32px}
   .ab-cards,.ab-cards.two,.ab-features{grid-template-columns:repeat(2,minmax(0,1fr))}
   .ab-boosts{grid-template-columns:minmax(0,1fr);gap:10px}
 }
-@container (max-width:600px){
+@media (max-width:640px){
   .ab-cards,.ab-cards.two,.ab-features,.ab-flow{grid-template-columns:minmax(0,1fr)}
   .ab-node .ab-op{right:50%;top:auto;bottom:-22px;margin:0 -8px 0 0}
   .ab-node .ab-eq{left:50%;top:-22px;margin:0 0 0 -8px;transform:rotate(90deg)}
   .ab-token{padding:36px 14px}
 }
 @media (prefers-reduced-motion:reduce){.ab *{transition:none!important}}
+/* Phones: nothing on this page may capture the swipe, so the whole page scrolls. */
+@media (max-width:1023px){
+  .ab,.ab-hero,.ab-features{overflow:visible;touch-action:pan-y}
+  .ab-hero::before{display:none}
+  .ab-features{background:none;border:0;gap:10px}
+  .ab-features>div{border:1px solid var(--line);border-radius:18px}
+}
