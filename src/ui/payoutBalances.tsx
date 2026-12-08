@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Client, dropsToXrp } from 'xrpl';
+import { dropsToXrp } from 'xrpl';
+import { ChainClient } from '../chain/client';
 import { CHAIN, IS_LUMA, displayAddress, nodeUrl } from '../chain/config';
 import { payoutsReady } from '../chain/payout';
+import './deck.css';
 
 const AIR_ISSUER = 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M';
 const fmt = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: n >= 1000 ? 2 : 6 });
 
 async function readBalances(account: string) {
-  const c = new Client(nodeUrl(), { connectionTimeout: 7000 });
+  const c = new ChainClient(nodeUrl(), { connectionTimeout: 7000 });
   await c.connect();
   try {
     const info: any = await c.request({ command: 'account_info', account, ledger_index: 'validated' } as any);
@@ -17,8 +19,8 @@ async function readBalances(account: string) {
       return hit ? Number(hit.balance) : null;
     };
     const total = Number(dropsToXrp(info.result.account_data.Balance));
-    // Part of the native balance is locked as the ledger's reserve (1 + 0.2 per object).
-    const free = Math.max(0, total - 1 - 0.2 * info.result.account_data.OwnerCount);
+    // Part of the native balance is locked as the ledger's reserve (a base amount plus a little per object).
+    const free = Math.max(0, total - (IS_LUMA ? 0.1 : 1) - (IS_LUMA ? 0.02 : 0.2) * info.result.account_data.OwnerCount);
     return [
       { unit: CHAIN.native, value: free, note: `spendable of ${fmt(total)}` },
       ...(IS_LUMA ? [] : [{ unit: 'AIR', value: await line(AIR_ISSUER, 'AIR'), note: 'held' }]),
@@ -49,18 +51,23 @@ export function PayoutBalances() {
     return () => { alive = false; clearInterval(timer); };
   }, []);
   return (
-    <section className="nh" data-tone="air">
-      <div className="nh-copy">
-        <h3>{IS_LUMA ? 'Fee wallet' : 'Payout and fee wallet'}</h3>
-        <p style={{ overflowWrap: 'anywhere' }}>{displayAddress(CHAIN.feeWallet)} · live from the ledger{at ? `, checked ${new Date(at).toLocaleTimeString()}` : ''}</p>
-        <p>{ready === null ? 'Checking the payout server…' : ready ? 'Payouts are on.' : 'Payouts are off: the payout server is not answering as ready.'}{error && ` ${error}`}</p>
-      </div>
-      <div className="nh-stats">
-        {(rows || []).map(r => (
-          <div key={r.unit}><small>{r.unit}</small><b>{r.value === null ? 'No trust line' : fmt(r.value)}</b><em>{r.note}</em></div>
-        ))}
-        {!rows && <div><small>Balances</small><b>Loading…</b></div>}
-      </div>
-    </section>
+    <div className="dk" data-tone="air">
+      <section className="dk-surface dk-panel">
+        <div className="dk-head">
+          <div style={{ minWidth: 0 }}>
+            <h3>{IS_LUMA ? 'Fee wallet' : 'Payout and fee wallet'}</h3>
+            <p style={{ overflowWrap: 'anywhere' }}>{displayAddress(CHAIN.feeWallet)} · live from the ledger{at ? `, checked ${new Date(at).toLocaleTimeString()}` : ''}</p>
+          </div>
+        </div>
+        <div className="dk-tiles">
+          {(rows || []).map(r => (
+            <div className="dk-tile" key={r.unit}><small>{r.unit}</small><b title={String(r.value)}>{r.value === null ? 'No trust line' : fmt(r.value)}</b><em>{r.note}</em></div>
+          ))}
+          {!rows && <div className="dk-tile"><small>Balances</small><b>{error ? 'Unavailable' : 'Loading…'}</b></div>}
+          <div className="dk-tile"><small>Payout server</small><b>{ready === null ? 'Checking…' : ready ? 'On' : 'Off'}</b><em>{ready === false ? 'not answering as ready' : 'rewards delivery'}</em></div>
+        </div>
+        {error && <p className="dk-note" style={{ marginTop: 10 }}>{error}</p>}
+      </section>
+    </div>
   );
 }
