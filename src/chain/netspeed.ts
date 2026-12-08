@@ -10,7 +10,7 @@ export const SPEED_EVENT = 'airminer-speed';
 let mbps = (() => { try { return Number(localStorage.getItem(KEY)) || 0; } catch { return 0; } })();
 let running: Promise<number> | null = null;
 
-export const internetMbps = () => mbps || Number((navigator as any).connection?.downlink) || 0;
+export const internetMbps = () => (navigator.onLine === false ? 0 : mbps || Number((navigator as any).connection?.downlink) || 0);
 
 async function download(bytes: number) {
   const res = await fetch(URL_ + bytes, { cache: 'no-store', signal: AbortSignal.timeout(20000) });
@@ -28,8 +28,8 @@ export const samples: number[] = [];
 export function measureSpeed(): Promise<number> {
   running ??= (async () => {
     try {
-      let r = await download(2_000_000);
-      if (r.seconds < 0.5) r = await download(Math.min(4_000_000, Math.round(r.rate * 125_000))); // fast line: use a longer sample
+      let r = await download(1_000_000);
+      if (r.seconds < 0.5) r = await download(Math.min(2_500_000, Math.round(r.rate * 125_000))); // fast line: use a longer sample
       mbps = Math.round(r.rate * 10) / 10;
       measuredAt = Date.now();
       samples.push(mbps);
@@ -45,7 +45,7 @@ export function measureSpeed(): Promise<number> {
   return running;
 }
 
-export const LIVE_SECONDS = 30;
+export const LIVE_SECONDS = 15;
 let timer: ReturnType<typeof setInterval> | undefined;
 export const isLive = () => !!timer;
 /** Keeps measuring while the page is visible. */
@@ -53,4 +53,12 @@ export function setLive(on: boolean) {
   clearInterval(timer);
   timer = on ? setInterval(() => { if (!document.hidden) measureSpeed(); }, LIVE_SECONDS * 1000) : undefined;
   if (on) measureSpeed();
+}
+
+// A change of Wi-Fi or a dropped connection shows at once instead of at the next sample.
+if (typeof window !== 'undefined') {
+  const changed = () => { window.dispatchEvent(new Event(SPEED_EVENT)); if (timer && navigator.onLine) measureSpeed(); };
+  window.addEventListener('online', changed);
+  window.addEventListener('offline', changed);
+  (navigator as any).connection?.addEventListener?.('change', changed);
 }

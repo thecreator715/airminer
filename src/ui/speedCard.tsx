@@ -21,7 +21,7 @@ export function SpeedCard() {
       <div>
         <div className="text-sm font-bold text-white">
           <span className={`inline-block w-2 h-2 rounded-full mr-2 ${live ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
-          Your internet: {mbps ? `${mbps.toFixed(1)} Mbps` : 'measuring…'}
+          Your internet: {!navigator.onLine ? 'offline' : mbps ? `${mbps.toFixed(1)} Mbps` : 'measuring…'}
         </div>
         <div className="text-xs text-slate-400">
           {live ? 'Live' : 'Paused'}{age !== null ? ` · measured ${age}s ago` : ''} · fleet speed = this + miner speed and bonuses

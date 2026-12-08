@@ -81,6 +81,9 @@ import { internetMbps } from './chain/netspeed';
 import { SpeedCard } from './ui/speedCard';
 import { MinerCard } from './ui/minerCard';
 import { recordEarnings } from './chain/earnings';
+import { gpuMbps } from './chain/gpu';
+import { GpuMiner } from './ui/gpuCard';
+import { NodeHero } from './ui/nodeHero';
 import { WalletData, MiningStats, MinerData, Page, ActivityLog, AirBoostState, MasterNodeData, GlobalParticipant } from './types';
 
 const FEE_WALLET_ADDRESS = CHAIN.feeWallet;
@@ -1680,7 +1683,8 @@ export default function App() {
     if (miningStats.isMining) {
       miningIntervalRef.current = setInterval(() => {
         // The measured speed of this device's internet connection; miner bonuses are added below.
-        const speed = internetMbps();
+        // GPU work counts only while it is actually running.
+        const speed = internetMbps() + gpuMbps();
         
         setMiningStats(prev => ({ ...prev, currentSpeed: speed }));
 
@@ -7323,6 +7327,10 @@ export default function App() {
           { label: 'Active miners', value: `${walletMiners.filter(m => m.status === 'active').length} / ${walletMiners.length}` },
           { label: 'Ready to collect', value: walletMiners.reduce((a, m) => a + m.accumulatedXrp, 0).toFixed(6), unit: CHAIN.native },
         ]} />
+        {(currentPage === 'dashboard' || currentPage === 'miners') && (
+          <GpuMiner address={activeWalletIndex !== null ? wallets[activeWalletIndex]?.address : undefined} seed={activeWalletIndex !== null ? wallets[activeWalletIndex]?.seed : undefined}
+            activeMiners={miners.filter(m => m.status === 'active' && m.walletAddress === activeWallet?.address).length} />
+        )}
         {(currentPage === 'dashboard' || currentPage === 'wallets') && (
           <div className="mb-6 empty:mb-0"><UsdActivation address={activeWalletIndex !== null ? wallets[activeWalletIndex]?.address : undefined} seed={activeWalletIndex !== null ? wallets[activeWalletIndex]?.seed : undefined} /><SpeedCard />{activeWalletIndex !== null && !hasClaimedFreeMiner && (
               <div className="glass-card rounded-2xl border border-emerald-500/40 p-4 mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -10474,6 +10482,24 @@ export default function App() {
               </div>
             </div>
 
+            {(() => {
+              const all = Array.from(new Map([...globalMasterNodes, ...masterNodes].map(n => [n.id, n])).values());
+              const on = all.filter(n => n.status === 'active');
+              const liquidity = all.reduce((a, n) => a + (Number(n.airBalance) || 0), 0);
+              const mine = activeWallet?.connectedNodes || [];
+              return <NodeHero tone="master" title="Liquidity backbone" share={all.length ? on.length / all.length : 0}
+                text="Master Nodes hold AIR liquidity on the XRP Ledger and stream a yield to the wallets connected to them."
+                stats={[
+                  { label: 'Nodes found', value: String(all.length), note: `${on.length} active` },
+                  { label: 'AIR liquidity', value: liquidity.toLocaleString(undefined, { maximumFractionDigits: 0 }) },
+                  { label: 'Average yield', value: on.length ? `${(on.reduce((a, n) => a + (n.rewardPercentage || 0), 0) / on.length).toFixed(1)}%` : '—', note: 'per year' },
+                  { label: 'Your connections', value: String(mine.length) },
+                  { label: 'Your AIR in nodes', value: mine.reduce((a, c) => a + (c.injectedLiquidity || 0) - (c.withdrawnLiquidity || 0), 0).toLocaleString(undefined, { maximumFractionDigits: 0 }) },
+                  { label: 'Pending rewards', value: mine.reduce((a, c) => a + (c.pendingRewards || 0), 0).toFixed(4), note: 'AIR' },
+                ]}
+                steps={[['Pick a node', 'Compare yield, liquidity and fees below.'], ['Connect', 'A connection NFT records your link on the ledger.'], ['Earn AIR', 'Your share grows with the liquidity you add.']]} />;
+            })()}
+
             <div className="flex bg-black/40 p-1 rounded-2xl border border-white/10 w-full sm:w-auto overflow-x-auto scrollbar-hide">
                 <button
                   onClick={() => setMasterNodeTab('global')}
@@ -11244,6 +11270,21 @@ export default function App() {
             exit={{ opacity: 0, y: -20 }}
             className="space-y-8"
           >
+            {(() => {
+              const nodes = miners.filter(m => m.minerType === 'air-node' && m.walletAddress === activeWallet?.address);
+              const on = nodes.filter(m => m.status === 'active');
+              return <NodeHero tone="air" title="Air Node bay" share={nodes.length ? on.length / nodes.length : 0}
+                text="Air Nodes are NFT miners with their own turbo and nitro, earning alongside your fleet."
+                stats={[
+                  { label: 'Your Air Nodes', value: String(nodes.length), note: `${on.length} active` },
+                  { label: `Pending ${CHAIN.native}`, value: nodes.reduce((a, m) => a + m.accumulatedXrp, 0).toFixed(6) },
+                  { label: 'Pending AIR', value: nodes.reduce((a, m) => a + (m.accumulatedAir || 0), 0).toLocaleString(undefined, { maximumFractionDigits: 2 }) },
+                  { label: `Pending ${CHAIN.stable}`, value: nodes.reduce((a, m) => a + (m.accumulatedRlusd || 0), 0).toFixed(6) },
+                  { label: 'Turbo running', value: String(nodes.filter(m => (m.turboUntil || 0) > Date.now()).length) },
+                  { label: 'Nitro running', value: String(nodes.filter(m => (m.nitroUntil || 0) > Date.now()).length) },
+                ]}
+                steps={[['Own the NFT', 'Each Air Node is a token in your wallet.'], ['Keep it active', 'It earns while running.'], ['Boost it', 'Turbo and nitro add speed for a limited time.']]} />;
+            })()}
             <div>
               <h2 className="text-3xl font-black text-white tracking-tight">Air Nodes</h2>
               <p className="text-slate-500 mt-1">Purchase and manage Air Nodes to boost your fleet's hash power.</p>

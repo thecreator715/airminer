@@ -34,8 +34,8 @@ function stats(m: any, c: CardContext) {
   const turbo = m.turboUntil > now ? (m.minerType === 'air-node' ? 100 : c.turboBonus) : 0;
   const nitro = m.nitroUntil > now ? (m.nitroBonusMbps || 0) : 0;
   const parts = (m.minerType === 'oracle'
-    ? [['Base', 100, '#e2e8f0'], ['Internet', c.net, '#6366f1']]
-    : [['Base', 10, '#e2e8f0'], ['Internet', c.net, '#6366f1'], ['Boost', m.boostLevel, '#3b82f6'], ['Wallet', c.walletBoost, '#22d3ee'],
+    ? [['Base', 100, '#e2e8f0'], ['Internet + GPU', c.net, '#6366f1']]
+    : [['Base', 10, '#e2e8f0'], ['Internet + GPU', c.net, '#6366f1'], ['Boost', m.boostLevel, '#3b82f6'], ['Wallet', c.walletBoost, '#22d3ee'],
        ['Turbo', turbo + c.globalTurbo, '#f59e0b'], ['Nitro', nitro + c.globalNitro, '#d946ef']]) as [string, number, string][];
   const potential = parts.reduce((a, p) => a + p[1], 0);
   const live = m.status === 'active' ? potential : 0;
