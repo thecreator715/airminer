@@ -7,7 +7,7 @@ const RLUSD_ISSUER = 'rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De';
 const RLUSD = '524C555344000000000000000000000000000000';
 
 export const NETS = {
-  XRPL: { id: 'XRPL' as NetworkId, native: 'XRP', stable: 'RLUSD', nodes: ['wss://xrplcluster.com', 'wss://s1.ripple.com', 'wss://s2.ripple.com'],
+  XRPL: { id: 'XRPL' as NetworkId, native: 'XRP', stable: 'RLUSD', nodes: ['wss://s1.ripple.com', 'wss://s2.ripple.com', 'wss://xrplcluster.com'],
     app: ['rKxBBMmY969Ph1y63ddVfYyN7xmxwDfVq6', AIR_ISSUER],
     priced: [{ asset: 'RLUSD', currency: RLUSD, issuer: RLUSD_ISSUER }, { asset: 'AIR', currency: 'AIR', issuer: AIR_ISSUER }] },
   LUMA: { id: 'LUMA' as NetworkId, native: 'LUMA', stable: 'USD', nodes: LUMA_NODES, app: [LUMA_GENESIS],
@@ -158,11 +158,19 @@ async function connect(nodes: string[]) {
 
 export async function loadPortfolio(net: NetworkId, address: string): Promise<Portfolio> {
   const cfg = NETS[net];
-  const c = await connect(cfg.nodes);
+  // Public servers ration reads; start somewhere different each time and move on when one says no.
+  let nodes = [...cfg.nodes];
+  let c = await connect(nodes);
   const ask = async (req: any): Promise<any> => {
     for (let attempt = 0; ; attempt++) {
       try { return (await c.request(req) as any).result; } catch (e: any) {
-        if (attempt >= 3 || !['tooBusy', 'slowDown'].includes(e?.data?.error)) throw e;
+        const limited = ['tooBusy', 'slowDown'].includes(e?.data?.error) || /rate.?limit|quota/i.test(`${e?.message} ${e?.data?.error_message}`);
+        if (attempt >= 3 || !limited) throw e;
+        if (nodes.length > 1) {
+          nodes = [...nodes.slice(1), nodes[0]];
+          c.disconnect().catch(() => {});
+          c = await connect(nodes);
+        }
         await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
       }
     }
@@ -180,8 +188,10 @@ export async function loadPortfolio(net: NetworkId, address: string): Promise<Po
       for (const l of r.lines) out.balances.push({ asset: assetName(net, l.currency, l.account), value: Number(l.balance) });
       marker = r.marker;
     } while (marker);
-    for (let page = 0; page < 40; page++) {
-      const r = await ask({ command: 'account_tx', account: address, limit: 200, marker });
+    for (let page = 0; page < 10; page++) {
+      // A very busy wallet shows its newest history rather than nothing.
+      const r = await ask({ command: 'account_tx', account: address, limit: 200, marker }).catch((e: any) => { if (page) return null; throw e; });
+      if (!r) break;
       for (const row of r.transactions || []) {
         const e = classify(net, address, row);
         if (e) out.entries.push(e);

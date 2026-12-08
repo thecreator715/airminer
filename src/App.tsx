@@ -449,13 +449,16 @@ export default function App() {
     }
   }, [socket, activeWalletIndex, wallets, miners, masterNodes]);
 
+  const [registry, setRegistry] = useState<any[]>([]);
   // Merge globalParticipants and onlineParticipants
   const mergedParticipants = React.useMemo(() => {
     const map = new Map<string, any>();
-    globalParticipants.forEach(p => map.set(p.address, { ...p, isOnline: false }));
+    // Wallets that have opened the app come first, so the list is there before any ledger scan finishes.
+    registry.forEach(p => map.set(p.address, { masterNodes: 0, ...p, totalNfts: p.platformMiners + p.oracleMiners, isOnline: Date.now() - p.lastActive < 180000 }));
+    globalParticipants.forEach(p => map.set(p.address, { ...p, isOnline: !!map.get(p.address)?.isOnline }));
     onlineParticipants.forEach(p => map.set(p.address, { ...p, isOnline: true }));
     return Array.from(map.values()).sort((a, b) => b.isOnline - a.isOnline);
-  }, [globalParticipants, onlineParticipants]);
+  }, [registry, globalParticipants, onlineParticipants]);
 
   const [isFetchingGlobalParticipants, setIsFetchingGlobalParticipants] = useState(false);
   const [globalParticipantSearchQuery, setGlobalParticipantSearchQuery] = useState('');
@@ -1461,6 +1464,15 @@ export default function App() {
     if (currentPage === 'global-miners' && globalParticipants.length === 0) {
       fetchGlobalMiners();
     }
+  }, [currentPage]);
+
+  useEffect(() => {
+    if (currentPage !== 'global-miners' || !API) return;
+    const load = () => fetch(`${API}/api/wallets?network=${CHAIN.id}`, { signal: AbortSignal.timeout(10000) })
+      .then(r => r.ok ? r.json() : null).then(list => Array.isArray(list) && setRegistry(list)).catch(() => {});
+    load();
+    const timer = setInterval(() => { if (!document.hidden) load(); }, 30000);
+    return () => clearInterval(timer);
   }, [currentPage]);
 
   const purchaseAirNode = async (confirmed = false) => {
@@ -11048,7 +11060,7 @@ export default function App() {
               </div>
             </div>
 
-            {isFetchingGlobalParticipants ? (
+            {isFetchingGlobalParticipants && mergedParticipants.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-32 space-y-6">
                 <div className="w-16 h-16 border-4 border-amber-500/20 border-t-amber-500 rounded-full animate-spin" />
                 <div className="text-center space-y-2">
@@ -11138,7 +11150,7 @@ export default function App() {
                         ))}
                     </tbody>
                   </table>
-                  {globalParticipants.length === 0 && (
+                  {mergedParticipants.length === 0 && (
                      <div className="p-20 text-center space-y-4">
                         <div className="w-16 h-16 bg-white/5 rounded-2xl flex items-center justify-center mx-auto text-slate-600">
                            <Users size={32} />

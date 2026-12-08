@@ -2,7 +2,7 @@ import assert from 'node:assert';
 import { DatabaseSync } from 'node:sqlite';
 import { Wallet, convertStringToHex } from 'xrpl';
 import { sign } from 'ripple-keypairs';
-import worker, { addressOf, verifySignature } from './entry.js';
+import worker, { addressOf, verifySignature } from './top.js';
 import { generateKeyPairSync, createHash, sign as nodeSign } from 'node:crypto';
 
 for (const algorithm of ['ecdsa-secp256k1', 'ed25519']) for (let i = 0; i < 25; i++) {
@@ -80,4 +80,7 @@ assert.equal((await post('overview', { session }))[0], 200);
 assert.equal((await post('grant', { session, network: 'XRPL', address: w.address, miners: 3 }))[1].grant.miners, 3);
 assert.equal((await post('overview', { session: 'made-up' }))[0], 401);
 assert.equal((await post('overview', { session }, { ...env, ADMIN_PASSWORD: 'changed' }))[0], 401, 'new password signs everyone out');
+const list = await (await worker.fetch(new Request('https://x/api/wallets?network=XRPL'), env)).json();
+assert.equal(list.length, 1);
+assert(!('boost' in list[0]) && !('blocked' in list[0]));
 console.log('cloud worker: all checks passed');
