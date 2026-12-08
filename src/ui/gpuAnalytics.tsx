@@ -45,7 +45,7 @@ export function GpuAnalytics({ rate, activeMiners }: { rate: number; activeMiner
   return (
     <section className="dk-surface nc-main">
       <header><div><small>GPU Miner 2.0</small><h3>Rig analytics</h3></div><span className="nc-live"><i />{gpu.running ? 'Recording' : 'Saved on this device'}</span></header>
-      <div className="nc-kpis six">
+      <div className="nc-kpis">
         <Kpi label="Lifetime hashes" value={big(total.hashes)} />
         <Kpi label="Time hashing" value={mins(total.ms)} />
         <Kpi label="Average rate" value={`${mhs(total.hashes, total.ms).toFixed(1)} MH/s`} />
