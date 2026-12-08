@@ -6,7 +6,7 @@ import { HASH_PER_MBPS, walletBoostPerMiner, walletBoostTotal } from './chain/sp
 import { isUsdActive } from './chain/activation';
 import { UsdActivation } from './ui/activation';
 import React, { useState, useEffect, useRef } from 'react';
-import { Client, Wallet, xrpToDrops, dropsToXrp, convertStringToHex } from 'xrpl';
+import { Client, Wallet, xrpToDrops, dropsToXrp, convertStringToHex, getNFTokenID } from 'xrpl';
 import {
   PieChart, 
   CheckCircle,
@@ -6156,7 +6156,8 @@ export default function App() {
 
                       const nfts = await client.request({
                         command: 'account_nfts',
-                        account: activeWallet.address
+                        account: activeWallet.address,
+                        ledger_index: 'validated'
                       });
                       
                       const connectionNft = nfts.result.account_nfts.find((n: any) => n.NFTokenTaxon === 3000);
@@ -6182,15 +6183,12 @@ export default function App() {
                            throw new Error("Failed to mint Activation NFT");
                          }
                          
-                         // Re-fetch NFTs
-                         const updatedNfts = await client.request({
-                            command: 'account_nfts',
-                            account: activeWallet.address
-                         });
-                         nftId = updatedNfts.result.account_nfts.find((n: any) => n.NFTokenTaxon === 3000)?.NFTokenID;
+                         // The validated mint names its own token; asking the account again can lag behind.
+                         const meta = result.result.meta as any;
+                         nftId = meta.nftoken_id || getNFTokenID(meta);
                       }
 
-                      if (!nftId) throw new Error("Connection NFT failed to initialize");
+                      if (!nftId) throw new Error("The activation NFT was minted but its ID could not be read. Press Join again; the fee will not be charged twice.");
 
                       setWallets(prev => prev.map((w, i) => {
                         if (i === activeWalletIndex) {
