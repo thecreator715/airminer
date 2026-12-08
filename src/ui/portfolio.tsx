@@ -3,6 +3,7 @@ import { NETWORK, NetworkId, displayAddress, setNetwork } from '../chain/config'
 import { Entry, Kind, NETS, Portfolio, Totals, dailyRewards, loadHistory, loadPortfolio, summarise, toCsv, valueOf } from '../chain/portfolio';
 import { Metrics } from './deck';
 import { COLORS, RewardChart } from './rewardChart';
+import { TransferDialog, TransferMode, assetKey } from './transfer';
 import './portfolio.css';
 
 const fmt = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: Math.abs(n) >= 1000 ? 2 : 6 });
@@ -40,6 +41,7 @@ export function PortfolioPage({ address, live }: { address?: string; live: Live 
   const [cumulative, setCumulative] = useState(false);
   const [view, setView] = useState<'list' | 'grid'>(() => localStorage.getItem('airminer_token_view') === 'grid' ? 'grid' : 'list');
   const [round, setRound] = useState(0);
+  const [transfer, setTransfer] = useState<{ mode: TransferMode; asset?: string } | null>(null);
   useEffect(() => { if (address) setWho(address); }, [address]);
   useEffect(() => { setData({}); setErrors({}); setSheet(0); }, [who]);
   useEffect(() => {
@@ -113,6 +115,7 @@ export function PortfolioPage({ address, live }: { address?: string; live: Live 
   const show = (v: 'list' | 'grid') => { setView(v); localStorage.setItem('airminer_token_view', v); };
   const tokens = p ? [...p.balances].sort((a, b) => Number(b.asset === native) - Number(a.asset === native)
     || (b.value * (p.prices[b.asset] || 0)) - (a.value * (p.prices[a.asset] || 0)) || Math.abs(b.value) - Math.abs(a.value)) : [];
+  const seed: string | undefined = stored('airminer_wallets', net).concat(stored('airminer_wallets', net === 'LUMA' ? 'XRPL' : 'LUMA')).find(w => w.address === who && w.seed)?.seed;
   const total = p?.balances.find(b => b.asset === native)?.value || 0;
   const free = p ? Math.max(0, total - p.reserve) : 0;
   const download = () => {
@@ -131,6 +134,9 @@ export function PortfolioPage({ address, live }: { address?: string; live: Live 
         <select className="dk-search" style={{ minWidth: 0, width: 220 }} value={who} onChange={e => setWho(e.target.value)} aria-label="Wallet">
           {addresses.map(a => <option key={a} value={a}>{a}</option>)}
         </select>
+        <button type="button" className="dk-btn go" onClick={() => setTransfer({ mode: 'send' })} disabled={!seed}>Send</button>
+        <button type="button" className="dk-btn" onClick={() => setTransfer({ mode: 'receive' })}>Receive</button>
+        <button type="button" className="dk-btn" onClick={() => setTransfer({ mode: 'add' })} disabled={!seed}>Add token</button>
         <button type="button" className="dk-btn" onClick={() => setRound(r => r + 1)}>Refresh</button>
         <button type="button" className="dk-btn" onClick={download} disabled={!p}>Export CSV</button>
       </div>
@@ -173,6 +179,7 @@ export function PortfolioPage({ address, live }: { address?: string; live: Live 
                   <i style={{ background: `linear-gradient(135deg,hsl(${hue} 80% 62%),hsl(${(hue + 60) % 360} 80% 45%))` }}>{name.slice(0, 2).toUpperCase()}</i>
                   <span><b>{name}</b><small title={b.issuer}>{native_ ? 'Native coin' : `${b.issuer!.slice(0, 8)}…${b.issuer!.slice(-4)}`}</small></span>
                   <span className="amount"><b>{fmt(b.value)}</b><small>{native_ ? `${fmt(free)} available` : value === null ? 'No market price' : `≈ ${fmt(value)} ${native}`}</small></span>
+                  {seed && b.value !== 0 && <button type="button" className="pf-send" onClick={() => setTransfer({ mode: 'send', asset: native_ ? '' : assetKey(b.value < 0 ? { currency: b.currency, issuer: who } : b) })}>{b.value < 0 ? 'Issue' : 'Send'}</button>}
                 </div>
               );
             })}
@@ -252,6 +259,8 @@ export function PortfolioPage({ address, live }: { address?: string; live: Live 
           </div>
         </section>
       </>)}
+      {transfer && <TransferDialog key={net + who} net={net} who={who} seed={seed} mode={transfer.mode} asset={transfer.asset}
+        onClose={() => setTransfer(null)} onDone={() => setRound(r => r + 1)} />}
     </div>
   );
 }

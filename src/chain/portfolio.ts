@@ -18,7 +18,7 @@ export type Kind = 'reward' | 'deposit' | 'withdrawal' | 'purchase' | 'activatio
 export interface Move { asset: string; value: number }
 export interface Entry { hash: string; at: number; kind: Kind; type: string; moves: Move[]; networkFee: number; counterparty?: string }
 export type Totals = Record<string, number>;
-export interface Balance { asset: string; value: number; code?: string; issuer?: string }
+export interface Balance { asset: string; value: number; code?: string; issuer?: string; currency?: string }
 export interface Portfolio {
   net: NetworkId; funded: boolean; truncated: boolean; entries: Entry[];
   /** Where the next older page of history starts. */
@@ -249,7 +249,7 @@ export async function loadPortfolio(net: NetworkId, address: string, { limit = 2
     out.reserve = (fees?.reserve_base_xrp ?? 1) + (fees?.reserve_inc_xrp ?? 0.2) * (info.account_data.OwnerCount || 0);
     out.balances.push({ asset: cfg.native, value: Number(dropsToXrp(info.account_data.Balance)) });
     for (const l of held) {
-      out.balances.push({ asset: assetName(net, l.currency, l.account), value: Number(l.balance), issuer: l.account,
+      out.balances.push({ asset: assetName(net, l.currency, l.account), value: Number(l.balance), issuer: l.account, currency: l.currency,
         code: l.currency.length === 40 && l.currency.startsWith('03') ? 'LP token' : code(l.currency) });
     }
     out.truncated = !!out.marker;

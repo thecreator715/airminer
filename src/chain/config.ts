@@ -56,9 +56,9 @@ export function setNetwork(n: NetworkId) {
 /** XRPL keeps its original storage keys untouched; LUMA gets its own set. */
 export const storageKey = (k: string) => (IS_LUMA ? `${k}__luma` : k);
 
-export function displayAddress(addr?: string | null): string {
+export function displayAddress(addr?: string | null, luma = IS_LUMA): string {
   if (!addr) return '';
-  if (!IS_LUMA || addr[0] !== 'r') return addr;
+  if (!luma || addr[0] !== 'r') return addr;
   try { return codec.encodeChecked(new Uint8Array([0x30, ...decodeAccountID(addr)])); } catch { return addr; }
 }
 /** Accept an L… or r… address typed by a user and return the wire (r…) form. */

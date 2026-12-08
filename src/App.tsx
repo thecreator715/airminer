@@ -74,7 +74,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { cn } from './lib/utils';
-import { CHAIN, IS_LUMA, nodeUrl, storageKey, wireAddress, displayAddress, pickNode, rotateNode } from './chain/config';
+import { CHAIN, IS_LUMA, nodeUrl, storageKey, wireAddress, displayAddress, pickNode, rotateNode, NETWORK } from './chain/config';
 import { ChainClient } from './chain/client';
 import { TopBar, Hero, XrplOnly, LumaImport, useChainLabels, useCardSpotlight } from './ui/shell';
 import { serverCollect } from './chain/payout';
@@ -84,6 +84,7 @@ import { SpeedCard } from './ui/speedCard';
 import { MinerCard } from './ui/minerCard';
 import { recordEarnings } from './chain/earnings';
 import { gpuMbps } from './chain/gpu';
+import { TransferDialog } from './ui/transfer';
 import { AirNodes } from './ui/airNodes';
 import { AboutPage } from './ui/about';
 import { FreeMinerBanner } from './ui/freeMiner';
@@ -351,9 +352,6 @@ export default function App() {
   const [ammTab, setAmmTab] = useState<'swap' | 'liquidity'>('swap');
   const [ammPair, setAmmPair] = useState<'AIR' | 'RLUSD'>(IS_LUMA ? 'RLUSD' : 'AIR');
   const [liquidityAction, setLiquidityAction] = useState<'add' | 'remove'>('add');
-  const [sendAddress, setSendAddress] = useState('');
-  const [sendAmount, setSendAmount] = useState('');
-  const [sendToken, setSendToken] = useState<'XRP' | 'AIR' | 'RLUSD'>('XRP');
   const [newWalletName, setNewWalletName] = useState('');
   const [newWalletSeed, setNewWalletSeed] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -2551,83 +2549,6 @@ export default function App() {
       setError(err.message || 'Failed to convert miners');
     } finally {
       await client.disconnect();
-    }
-  };
-
-  const handleSend = async () => {
-    if (activeWalletIndex === null) return;
-    if (!sendAddress || !sendAmount) {
-      setError('Please fill in all fields');
-      return;
-    }
-
-    const wallet = wallets[activeWalletIndex];
-    if (wallet.address === sendAddress) {
-      setTxModal({ isOpen: true, status: 'error', message: 'Cannot send to the same wallet address.' });
-      return;
-    }
-
-    setTxModal({ isOpen: true, status: 'processing', message: `Sending ${sendAmount} ${sendToken} to ${sendAddress.slice(0, 8)}...` });
-    setShowSendModal(false);
-
-    const client = new ChainClient(nodeUrl());
-    try {
-      await client.connect();
-      const sender = Wallet.fromSeed(wallet.seed);
-      
-      let amount: any;
-      if (sendToken === 'XRP') {
-        amount = xrpToDrops(sendAmount);
-      } else if (sendToken === 'AIR') {
-        amount = {
-          currency: AIR_CURRENCY,
-          issuer: AIR_ISSUER,
-          value: sendAmount
-        };
-      } else if (sendToken === 'RLUSD') {
-        amount = {
-          currency: RLUSD_CURRENCY,
-          issuer: RLUSD_ISSUER,
-          value: sendAmount
-        };
-      }
-
-      const prepared = await client.autofill({
-        TransactionType: "Payment",
-        Account: sender.address,
-        Amount: amount,
-        Destination: wireAddress(sendAddress),
-      });
-
-      const signed = sender.sign(prepared);
-      const result = await client.submitAndWait(signed.tx_blob);
-
-      if (result.result.meta && typeof result.result.meta !== 'string' && result.result.meta.TransactionResult === "tesSUCCESS") {
-        const newLog: ActivityLog = {
-          id: generateUniqueId('log_'),
-          timestamp: Date.now(),
-          type: 'system',
-          message: `Sent ${sendAmount} ${sendToken} to ${sendAddress.slice(0, 8)}...`,
-          amount: `-${sendAmount} ${sendToken}`,
-          txHash: result.result.hash
-        };
-        setActivityLogs([newLog, ...activityLogs]);
-        setTxModal({ 
-          isOpen: true, 
-          status: 'success', 
-          message: `Successfully sent ${sendAmount} ${sendToken}!`,
-          txHash: result.result.hash 
-        });
-        refreshBalance(activeWalletIndex);
-      } else {
-        throw new Error(`Transaction failed: ${(result.result.meta as any).TransactionResult}`);
-      }
-    } catch (e) {
-      setTxModal({ isOpen: true, status: 'error', message: e instanceof Error ? e.message : 'Transaction failed' });
-    } finally {
-      await client.disconnect();
-      setSendAddress('');
-      setSendAmount('');
     }
   };
 
@@ -11019,155 +10940,14 @@ export default function App() {
       </AnimatePresence>
 
       {/* Send Modal */}
-      <AnimatePresence>
-        {showSendModal && activeWalletIndex !== null && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/90 backdrop-blur-md">
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              className="glass-card w-full max-w-md p-6 sm:p-8 border-white/20 max-h-[90vh] overflow-y-auto"
-            >
-              <div className="flex justify-between items-center mb-8">
-                <h2 className="text-2xl font-black text-white tracking-tight">Send Assets</h2>
-                <button onClick={() => setShowSendModal(false)} className="text-slate-500 hover:text-white">
-                  <XCircle size={24} />
-                </button>
-              </div>
-
-              <div className="space-y-6">
-                <div>
-                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block mb-2">Asset</label>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => setSendToken('XRP')}
-                      className={cn(
-                        "flex-1 py-2 rounded-lg font-bold text-xs transition-all border",
-                        sendToken === 'XRP' ? "bg-blue-500/20 text-blue-400 border-blue-500/50" : "bg-white/5 text-slate-400 border-white/10 hover:bg-white/10"
-                      )}
-                    >
-                      XRP
-                    </button>
-                    <button data-air=""
-                      onClick={() => setSendToken('AIR')}
-                      className={cn(
-                        "flex-1 py-2 rounded-lg font-bold text-xs transition-all border",
-                        sendToken === 'AIR' ? "bg-blue-500/20 text-blue-400 border-blue-500/50" : "bg-white/5 text-slate-400 border-white/10 hover:bg-white/10"
-                      )}
-                    >
-                      AIR
-                    </button>
-                    <button
-                      onClick={() => setSendToken('RLUSD')}
-                      className={cn(
-                        "flex-1 py-2 rounded-lg font-bold text-xs transition-all border",
-                        sendToken === 'RLUSD' ? "bg-blue-500/20 text-blue-400 border-blue-500/50" : "bg-white/5 text-slate-400 border-white/10 hover:bg-white/10"
-                      )}
-                    >
-                      RLUSD
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block mb-2">Destination Address</label>
-                  <input 
-                    type="text" 
-                    value={sendAddress}
-                    onChange={(e) => setSendAddress(e.target.value)}
-                    placeholder="r..."
-                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-blue-500/50 transition-all outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block mb-2">Amount ({sendToken})</label>
-                  <input 
-                    type="number" 
-                    value={sendAmount}
-                    onChange={(e) => setSendAmount(e.target.value)}
-                    placeholder="0.00"
-                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-blue-500/50 transition-all outline-none"
-                  />
-                </div>
-
-                <div className="p-4 bg-blue-500/5 rounded-xl border border-blue-500/10">
-                  <div className="flex justify-between text-xs mb-1">
-                    <span className="text-slate-500">From Wallet</span>
-                    <span className="text-white font-bold">{wallets[activeWalletIndex].name}</span>
-                  </div>
-                  <div className="flex justify-between text-xs">
-                    <span className="text-slate-500">Balance</span>
-                    <span className="text-blue-400 font-bold">
-                      {sendToken === 'XRP' ? wallets[activeWalletIndex].balance : sendToken === 'AIR' ? (wallets[activeWalletIndex].airBalance || '0') : (wallets[activeWalletIndex].rlusdBalance || '0')} {sendToken}
-                    </span>
-                  </div>
-                </div>
-
-                <button 
-                  onClick={handleSend}
-                  disabled={!sendAddress || !sendAmount}
-                  className="w-full py-4 blue-gradient text-white rounded-2xl font-black glow-blue disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  SEND {sendToken}
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* Receive Modal */}
-      <AnimatePresence>
-        {showReceiveModal && activeWalletIndex !== null && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/90 backdrop-blur-md">
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              className="glass-card w-full max-w-md p-6 sm:p-8 text-center border-white/20 max-h-[90vh] overflow-y-auto"
-            >
-              <div className="flex justify-between items-center mb-8">
-                <h2 className="text-2xl font-black text-white tracking-tight">Receive Assets</h2>
-                <button onClick={() => setShowReceiveModal(false)} className="text-slate-500 hover:text-white">
-                  <XCircle size={24} />
-                </button>
-              </div>
-
-              <div className="flex flex-col items-center">
-                <div className="p-6 bg-white rounded-3xl mb-8">
-                  <QRCodeSVG value={displayAddress(wallets[activeWalletIndex].address)} size={200} />
-                </div>
-
-                <div className="w-full p-4 bg-white/5 rounded-xl border border-white/10 mb-8 relative">
-                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block mb-1">Your Address</span>
-                  <code className="text-xs text-blue-400 break-all block pr-10">{wallets[activeWalletIndex].address}</code>
-                  <button 
-                    onClick={() => {
-                      navigator.clipboard.writeText(displayAddress(wallets[activeWalletIndex].address));
-                    }}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 p-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400"
-                  >
-                    <ArrowUpRight size={16} />
-                  </button>
-                </div>
-
-                <p className="text-xs text-slate-500 mb-8">
-                  Send <span className="text-white font-bold">XRP, AIR, or RLUSD</span> to this address. 
-                  Sending other assets may require a trustline first.
-                </p>
-
-                <button 
-                  onClick={() => setShowReceiveModal(false)}
-                  className="w-full py-4 bg-white/5 text-white rounded-2xl font-black border border-white/10"
-                >
-                  DONE
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+      {(showSendModal || showReceiveModal) && activeWalletIndex !== null && wallets[activeWalletIndex] && (
+        <TransferDialog net={NETWORK} who={wallets[activeWalletIndex].address} seed={wallets[activeWalletIndex].seed} mode={showSendModal ? 'send' : 'receive'}
+          onClose={() => { setShowSendModal(false); setShowReceiveModal(false); }}
+          onDone={(message, hash) => {
+            setActivityLogs(prev => [{ id: generateUniqueId('log_'), timestamp: Date.now(), type: 'system', message, txHash: hash }, ...prev]);
+            refreshBalance(activeWalletIndex);
+          }} />
+      )}
       {/* Auto Collect Settings Modal */}
       <AnimatePresence>
         {showAutoCollectModal && (

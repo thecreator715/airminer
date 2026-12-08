@@ -70,3 +70,20 @@
 .dk.dk .dk-panel.pf{gap:14px}
 .pf-filters button{padding:8px 13px;border-radius:11px;font-size:11px;font-weight:900;color:#94a3b8;background:#10131f;border:1px solid rgba(148,163,184,.2)}
 .pf-filters button.on{color:#fff}
+
+.tf-back{position:fixed;inset:0;z-index:110;display:grid;place-items:center;padding:14px;background:rgba(2,4,10,.82);backdrop-filter:blur(10px)}
+.tf{width:min(440px,100%);max-height:92vh;overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding:20px;border-radius:26px;background:#0c101a;border:1px solid rgba(148,163,184,.2);color:#cbd5e1;font-size:12px}
+.tf header{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.tf header small{display:block;font-size:10px;font-weight:900;letter-spacing:.14em;text-transform:uppercase;color:#64748b}
+.tf header b{font-size:15px;color:#fff;font-family:ui-monospace,monospace}
+.tf-form,.tf-receive{display:flex;flex-direction:column;gap:12px}
+.tf-form label{display:flex;flex-direction:column;gap:6px;font-size:10px;font-weight:900;letter-spacing:.1em;text-transform:uppercase;color:#64748b}
+.tf-form input,.tf-form select{width:100%;min-width:0;padding:11px 12px;border-radius:12px;background:#131826;border:1px solid rgba(148,163,184,.18);color:#fff;font-size:14px;letter-spacing:0;text-transform:none}
+.tf-form label small{font-weight:700;letter-spacing:0;text-transform:none}
+.tf-form dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 14px}
+.tf-form dt{color:#64748b}.tf-form dd{color:#fff;font-weight:800;text-align:right;overflow-wrap:anywhere}
+.tf-receive{align-items:center;text-align:center}
+.tf-qr{padding:16px;border-radius:20px;background:#fff}
+.tf-receive code{overflow-wrap:anywhere;color:#7dd3fc}
+.tf-ok{font-size:15px;font-weight:900;color:#34d399}
+.pf-token .pf-send{flex:none;padding:7px 12px;border-radius:10px;font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:.08em;color:#fff;background:linear-gradient(135deg,rgba(99,102,241,.45),rgba(34,211,238,.3))}
