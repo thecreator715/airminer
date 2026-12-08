@@ -284,7 +284,9 @@ export default function App() {
   const [totalOracleNFTs, setTotalOracleNFTs] = useState(0);
   const [, setTotalPlatformNFTs] = useState(0);
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
-  const [activeWalletIndex, setActiveWalletIndex] = useState<number | null>(null);
+  const [selectedWallet, setActiveWalletIndex] = useState<number | null>(null);
+  // The selection can outlive its wallet (one was removed or the list was replaced), so it is checked on every render.
+  const activeWalletIndex = selectedWallet !== null && wallets[selectedWallet] ? selectedWallet : wallets.length ? 0 : null;
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'list' | 'grid-2' | 'grid-3' | 'grid-4' | 'compact-list'>('grid-3');
   const [minerPage, setMinerPage] = useState(1);
@@ -8880,9 +8882,12 @@ export default function App() {
                           </button>
                           <button 
                             onClick={() => {
+                              if (!window.confirm(`Remove ${wallet.name} from this device? Its secret key is deleted here. Without your own copy of it, the funds cannot be recovered.`)) return;
                               const updated = wallets.filter((_, i) => i !== index);
                               setWallets(updated);
-                              if (activeWalletIndex === index) setActiveWalletIndex(null);
+                              // Keep the same wallet selected even though positions shift.
+                              const keep = updated.findIndex(w => w.address === wallets[activeWalletIndex ?? 0]?.address);
+                              setActiveWalletIndex(keep >= 0 ? keep : updated.length ? 0 : null);
                             }}
                             className="p-2 rounded-lg hover:bg-rose-500/10 text-slate-500 hover:text-rose-400"
                           >
