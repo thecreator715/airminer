@@ -119,3 +119,6 @@ export interface AirBoostState {
   bonusMbps: number;
   expiresAt: number | null;
 }
+
+/** Master Nodes pay a tenth of the yield set on the node. */
+export const NODE_YIELD_SCALE = 0.1;

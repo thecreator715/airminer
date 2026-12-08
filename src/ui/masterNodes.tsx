@@ -1,4 +1,6 @@
-import { Fragment, ReactNode } from 'react';
+import { NODE_YIELD_SCALE } from '../types';
+import { Fragment, ReactNode, useState } from 'react';
+import { NodeCenter } from './nodeCenter';
 import { MasterNodeData } from '../types';
 import { Hero, Steps } from './deck';
 
@@ -34,7 +36,8 @@ function Constellation({ nodes, joined }: { nodes: MasterNodeData[]; joined: Set
   );
 }
 
-export function MasterNodes({ tab, setTab, global, mine, connections, search, setSearch, fetching, refresh, card }: {
+export function MasterNodes({ tab, setTab, global, mine, connections, search, setSearch, fetching, refresh, card, me }: {
+  me?: string;
   tab: Tab; setTab: (t: Tab) => void; global: MasterNodeData[]; mine: MasterNodeData[]; connections: any[];
   search: string; setSearch: (s: string) => void; fetching: boolean; refresh: () => void; card: (n: MasterNodeData, isGlobal: boolean) => ReactNode;
 }) {
@@ -44,6 +47,11 @@ export function MasterNodes({ tab, setTab, global, mine, connections, search, se
   const q = search.trim().toLowerCase();
   const source = tab === 'global' ? global : tab === 'my-nodes' ? mine : connected;
   const shown = source.filter(n => !q || [n.name, n.nodeAddress, n.id, n.nftTokenId].some(v => v?.toLowerCase().includes(q)));
+  const [view, setView] = useState<'center' | 'cards'>('center');
+  const [pick, setPick] = useState('');
+  const [sort, setSort] = useState<'reserve' | 'yield' | 'name'>('reserve');
+  shown.sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name) : sort === 'yield' ? (b.rewardPercentage || 0) - (a.rewardPercentage || 0) : Number(b.airBalance) - Number(a.airBalance));
+  const chosen = shown.find(n => n.id === pick) || shown[0];
   const empty = q ? 'No node matches that search.' : tab === 'global' ? 'No Master Nodes found on the ledger yet.' : tab === 'my-nodes' ? 'This wallet does not run a Master Node.' : 'This wallet is not connected to a Master Node.';
   return (
     <div className="dk">
@@ -53,7 +61,7 @@ export function MasterNodes({ tab, setTab, global, mine, connections, search, se
         art={<Constellation nodes={all} joined={new Set(connections.map(c => c.nodeId))} />}
         metrics={[
           { label: 'Nodes found', value: String(all.length), note: `${on.length} active` },
-          { label: 'Average yield', value: on.length ? `${(on.reduce((a, n) => a + (n.rewardPercentage || 0), 0) / on.length).toFixed(1)}%` : '—', note: 'per year' },
+          { label: 'Average yield', value: on.length ? `${(on.reduce((a, n) => a + (n.rewardPercentage || 0), 0) * NODE_YIELD_SCALE / on.length).toFixed(1)}%` : '—', note: 'per year' },
           { label: 'Your connections', value: String(connections.length) },
           { label: 'Your AIR in nodes', value: n0(connections.reduce((a, c) => a + (c.injectedLiquidity || 0) - (c.withdrawnLiquidity || 0), 0)) },
           { label: 'Pending rewards', value: connections.reduce((a, c) => a + (c.pendingRewards || 0), 0).toFixed(4), note: 'AIR' },
@@ -67,9 +75,18 @@ export function MasterNodes({ tab, setTab, global, mine, connections, search, se
         <input className="dk-search" placeholder="Search name, wallet or NFT" value={search} onChange={e => setSearch(e.target.value)} />
         <button type="button" className="dk-btn go" disabled={fetching} onClick={refresh}>{fetching ? 'Scanning…' : 'Scan ledger'}</button>
       </div>
-      {shown.length
-        ? <div className="dk-grid">{shown.map(n => <Fragment key={n.id}>{card(n, tab !== 'my-nodes')}</Fragment>)}</div>
-        : <section className="dk-surface dk-empty"><p>{fetching ? 'Scanning the ledger for nodes…' : empty}</p></section>}
+      <div className="dk-bar">
+        <div className="dk-seg" aria-label="View">
+          {([['center', 'Command center'], ['cards', 'Cards']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={view === id} className={view === id ? 'on' : ''} onClick={() => setView(id)}>{label}</button>)}
+        </div>
+        <div className="dk-seg" aria-label="Sort">
+          {([['reserve', 'Reserve'], ['yield', 'Yield'], ['name', 'Name']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={sort === id} className={sort === id ? 'on' : ''} onClick={() => setSort(id)}>{label}</button>)}
+        </div>
+        {view === 'center' && shown.length > 1 && <div className="dk-seg" aria-label="Node">{shown.map(n => <button key={n.id} type="button" className={n.id === chosen?.id ? 'on' : ''} onClick={() => setPick(n.id)}>{n.name}</button>)}</div>}
+      </div>
+      {!shown.length ? <section className="dk-surface dk-empty"><p>{fetching ? 'Scanning the ledger for nodes…' : empty}</p></section>
+        : view === 'center' ? <NodeCenter key={chosen.id} node={chosen} me={me} card={card(chosen, tab !== 'my-nodes')} />
+          : <div className="dk-grid">{shown.map(n => <Fragment key={n.id}>{card(n, tab !== 'my-nodes')}</Fragment>)}</div>}
       {tab === 'my-nodes' && <p className="dk-note">Launching a new node is not available yet: it needs the AIRMINER wallet to fund the node, and this site cannot sign for it. Nothing is charged.</p>}
     </div>
   );

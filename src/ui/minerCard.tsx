@@ -92,18 +92,17 @@ export function MinerCard({ miner: m, ctx, act }: { key?: string; miner: any; ct
 
       <div className="dk-body">
         {tab === 'core' && <>
-          <div className="dk-tiles">
+          <div className="mc-coins">
             {rewards.map(r => (
-              <div key={r.unit} className="dk-tile"><small>{r.unit}</small><b style={{ color: r.color }} title={String(r.value)}>{fmt(r.value)}</b><em>+{fmt(r.perDay)} / day</em></div>
+              <div key={r.unit}><small>{r.unit}</small><b style={{ color: r.color }} title={String(r.value)}>{fmt(r.value)}</b><em>+{fmt(r.perDay)}/day</em></div>
             ))}
-            <div className="dk-tile"><small>Multiplier</small><b>x{m.multiplier.toFixed(1)}</b><em>boost {m.boostLevel} / 10</em></div>
           </div>
-          <EarningsChart id={m.id} />
+          <EarningsChart id={m.id} height={120} compact />
         </>}
         {tab === 'speed' && (
           <div>
             <div className="mc-bar">{s.parts.map(([n, v, col]) => v > 0 && <span key={n} style={{ width: `${(v / cap) * 100}%`, background: col, opacity: s.live ? 1 : .25 }} />)}</div>
-            <div className="dk-rows">{s.parts.map(([n, v, col]) => <div key={n}><span><i style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 99, marginRight: 8, background: col }} />{n}</span><b>+{v.toFixed(1)} Mbps</b></div>)}</div>
+            <div className="dk-rows">{s.parts.map(([n, v, col]) => <div key={n}><span><i style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 99, marginRight: 8, background: col }} />{n}</span><b>+{v.toFixed(1)} Mbps</b></div>)}<div><span>Multiplier · boost level</span><b>x{m.multiplier.toFixed(1)} · {m.boostLevel} / 10</b></div></div>
           </div>
         )}
         {tab === 'token' && (

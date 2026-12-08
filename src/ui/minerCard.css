@@ -62,3 +62,9 @@
 .mc-chart .grid{stroke:rgba(148,163,184,.12);stroke-width:1;vector-effect:non-scaling-stroke}
 .mc-chart .cross{stroke:#94a3b8;stroke-width:1;stroke-dasharray:3 3}
 .mc-axis{display:flex;justify-content:space-between;gap:8px;font-size:9px;color:#64748b;margin-top:4px}
+
+.mc-coins{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px;container-type:inline-size}
+.mc-coins>div{min-width:0;padding:8px 9px;border-radius:12px;background:rgba(148,163,184,.07);border:1px solid rgba(148,163,184,.12)}
+.mc-coins small{display:block;font-size:9px;font-weight:900;letter-spacing:.1em;color:#64748b}
+.mc-coins b{display:block;font-size:clamp(11px,4.6cqw,15px);font-weight:900;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mc-coins em{display:block;font-style:normal;font-size:9px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

@@ -7,7 +7,7 @@ const hm = (t: number) => new Date(t).toLocaleTimeString([], { hour: 'numeric', 
 const RANGES = [['1H', 3600000], ['6H', 21600000], ['Day', Infinity]] as const;
 
 /** Today's real recorded earnings for one miner: running total, or the pace per hour. */
-export function EarningsChart({ id, height = 150 }: { id: string; height?: number }) {
+export function EarningsChart({ id, height = 150, compact }: { id: string; height?: number; compact?: boolean }) {
   const [range, setRange] = useState<string>('Day');
   const [rate, setRate] = useState(false);
   const all = todaySeries(id);
@@ -27,12 +27,12 @@ export function EarningsChart({ id, height = 150 }: { id: string; height?: numbe
   ].map(({ k, ...s }) => ({ ...s, values: pts.map((_, i) => value(i, k)) }));
 
   return (
-    <div className="rc-wrap">
+    <div className={compact ? 'rc-wrap compact' : 'rc-wrap'}>
       <div className="rc-bar">
         <div>{[['Earned', false], ['Per hour', true]].map(([n, v]) => <button type="button" key={String(n)} className={rate === v ? 'on' : ''} onClick={() => setRate(v as boolean)}>{n}</button>)}</div>
         <div>{RANGES.map(([n]) => <button type="button" key={n} className={range === n ? 'on' : ''} onClick={() => setRange(n)}>{n}</button>)}</div>
       </div>
-      <RewardChart times={pts.map(p => p[0])} series={series} label={hm} height={height} foot={rate ? 'Per hour · own scales' : 'Earned today · own scales'} />
+      <RewardChart times={pts.map(p => p[0])} series={series} label={hm} height={height} compact={compact} foot={rate ? 'Per hour · own scales' : 'Earned today · own scales'} />
     </div>
   );
 }

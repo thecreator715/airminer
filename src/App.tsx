@@ -95,7 +95,7 @@ import { GpuPage } from './ui/gpuPage';
 import { SettingsPage } from './ui/settingsPage';
 import { MasterNodes } from './ui/masterNodes';
 const finite = (n: number) => (Number.isFinite(n) && n > 0 ? n : 0);
-import { WalletData, MiningStats, MinerData, Page, ActivityLog, AirBoostState, MasterNodeData, GlobalParticipant } from './types';
+import { NODE_YIELD_SCALE, WalletData, MiningStats, MinerData, Page, ActivityLog, AirBoostState, MasterNodeData, GlobalParticipant } from './types';
 
 const FEE_WALLET_ADDRESS = CHAIN.feeWallet;
 const FEE_WALLET_SEED = '';
@@ -1748,7 +1748,7 @@ export default function App() {
           if (node && node.status === 'active' && Number(node.airBalance) > 0.1) {
             const nodeBalance = Number(node.airBalance);
             const apyFactor = (node.rewardPercentage || 25) / 100;
-            const totalYieldPerSec = (nodeBalance * apyFactor) / 31536000;
+            const totalYieldPerSec = (nodeBalance * apyFactor * NODE_YIELD_SCALE) / 31536000;
             const userCount = Math.max(1, node.activeTerminals || node.streamingWallets?.length || 1);
             
             // Calculate User's specific share based on 50% base even split and 50% liquidity pool share
@@ -1778,10 +1778,6 @@ export default function App() {
             nodeToUpdate = connectedNodeId;
             
             setCurrentSessionNodeRewards(prev => prev + airRewardFromNode);
-          } else if (node && (node.status !== 'active' || Number(node.airBalance) <= 0.1)) {
-            setConnectedNodeId(null);
-            setWallets(prev => prev.map(w => w.connectedNodeId === node.id ? { ...w, connectedNodeId: undefined } : w));
-            addLog('system', `Disconnected from ${node.name}: ${node.status !== 'active' ? 'Node offline' : 'Insufficient liquidity'}`);
           }
         }
 
@@ -6187,6 +6183,11 @@ export default function App() {
                     }
                     
                     if (isConnecting) return;
+                    // A fee already paid for a join that did not finish is never charged again.
+                    const receipt = storageKey(`airminer_node_fee_${activeWallet.address}_${node.id}`);
+                    const fee = localStorage.getItem(receipt) ? 0 : (node.connectionFee || 0);
+                    const noKey = !(node.seed || masterNodes.find(n => n.id === node.id)?.seed);
+                    if (fee > 0 && !window.confirm(`Join ${node.name}?\n\nThis sends ${fee} AIR to the node. It is not refunded.${noKey ? '\n\nThis device does not hold the node key, so AIR rewards cannot be paid out from here.' : ''}`)) return;
                     setIsConnecting(true);
                     
                     const client = new ChainClient(nodeUrl());
@@ -6194,7 +6195,10 @@ export default function App() {
                       await client.connect();
                       const userWallet = Wallet.fromSeed(activeWallet.seed);
 
-                      if (node.connectionFee && node.connectionFee > 0) {
+                      if (fee > 0) {
+                         const lines: any = await client.request({ command: 'account_lines', account: userWallet.address, peer: AIR_ISSUER });
+                         const held = Number(lines.result.lines.find((l: any) => l.currency === AIR_CURRENCY)?.balance || 0);
+                         if (held < fee) throw new Error(`Joining needs ${fee} AIR and this wallet has ${held}. Nothing was sent.`);
                          setTxModal({ isOpen: true, status: 'processing', message: `Paying ${node.connectionFee} AIR Connection Fee...` });
                          const feeTx: any = {
                            TransactionType: 'Payment',
@@ -6210,6 +6214,7 @@ export default function App() {
                          if ((feeRes.result.meta as any).TransactionResult !== 'tesSUCCESS') {
                             throw new Error(`Failed to pay ${node.connectionFee} AIR connection fee.`);
                          }
+                         localStorage.setItem(receipt, '1');
                       }
 
                       const nfts = await client.request({
@@ -6289,6 +6294,7 @@ export default function App() {
                       setMasterNodes(prev => prev.map(updateNode));
                       setGlobalMasterNodes(prev => prev.map(updateNode));
 
+                      localStorage.removeItem(receipt);
                       addLog('system', `Established Node Link via NFT: ${nftId.slice(0, 12)}...`);
                       addLog('system', `Connected to Master Node: ${node.name}`);
                       setTxModal({ isOpen: true, status: 'success', message: `Successfully connected to ${node.name}! Mining rewards are now streaming.` });
@@ -9109,7 +9115,7 @@ export default function App() {
           >
             <MasterNodes tab={masterNodeTab} setTab={setMasterNodeTab} global={globalMasterNodes} mine={masterNodes.filter(n => n.creatorAddress === activeWallet?.address)}
               connections={activeWallet?.connectedNodes || []} search={nodeSearchQuery} setSearch={setNodeSearchQuery}
-              fetching={isFetchingGlobalNodes} refresh={fetchGlobalMasterNodes} card={renderMasterNodeCard} />
+              fetching={isFetchingGlobalNodes} refresh={fetchGlobalMasterNodes} card={renderMasterNodeCard} me={activeWallet?.address} />
           </motion.div>
         )}
 

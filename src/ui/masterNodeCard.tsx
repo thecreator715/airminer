@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Activity, ArrowDownRight, ArrowUpRight, Calculator, Copy, Droplets, ExternalLink, Eye, EyeOff, Flame, Gauge, Globe, Send, Settings, Users, Zap } from 'lucide-react';
 import { MasterNodeData } from '../types';
+import { NODE_YIELD_SCALE } from '../types';
 import './deck.css';
 
 export type NodeTab = 'overview' | 'settings' | 'estimates' | 'liquidity' | 'connections' | 'activity';
@@ -43,7 +44,7 @@ function Admin({ node, api }: { node: MasterNodeData; api: NodeCardApi }) {
         <code style={{ fontSize: 12, wordBreak: 'break-all' }}>{api.seedShown ? node.seed || 'Not stored on this device' : '•'.repeat(24)}</code>
       </div>
       <button type="button" className={`dk-btn wide ${node.status === 'active' ? 'warn' : 'go'}`} onClick={api.toggle}>{node.status === 'active' ? 'Shut node down' : 'Activate node'}</button>
-      {slider('yieldPct', 'Annual yield', 1, 10000)}
+      {slider('yieldPct', 'Yield setting (pays a tenth)', 1, 10000)}
       {slider('deposit', 'Deposit fee', 0, 100)}
       {slider('withdrawal', 'Withdrawal fee', 0, 100)}
       <div className="dk-field">
@@ -64,7 +65,7 @@ export function MasterNodeCard({ node, isGlobal, api }: { key?: string; node: Ma
   const reserve = Number(node.airBalance) || 0;
   const injectedAll = Number(node.totalInjectedLiquidity) || 0;
   const peers = node.streamingWallets || [];
-  const terminals = node.activeTerminals || peers.length;
+  const terminals = Math.max(node.activeTerminals || peers.length, api.connected ? 1 : 0);
   const p = api.participation;
   const injected = p?.injectedLiquidity ?? node.userInjectedLiquidity ?? 0;
   const withdrawn = p?.withdrawnLiquidity ?? node.userWithdrawnLiquidity ?? 0;
@@ -73,7 +74,8 @@ export function MasterNodeCard({ node, isGlobal, api }: { key?: string; node: Ma
   const share = injectedAll > 0 ? 50 / (node.activeTerminals || 1) + (injected / injectedAll) * 50 : 100 / (node.activeTerminals || 1);
   const wait = node.lastPayoutTime ? Math.max(0, Math.ceil((300000 - (Date.now() - node.lastPayoutTime)) / 1000)) : 0;
   const used = injectedAll > 0 ? ((node.totalDistributedAir || 0) / injectedAll) * 100 : 0;
-  const daily = (reserve * ((node.rewardPercentage || 0) / 100)) / 365;
+  const paidPct = +((node.rewardPercentage || 0) * NODE_YIELD_SCALE).toFixed(2);
+  const daily = (reserve * (paidPct / 100)) / 365;
   const isCreator = api.address === node.creatorAddress;
   const logs = api.logs.filter(l => l.type === 'master-node' && (l.message.includes(node.name) || l.message.includes(node.id))).slice(0, 10);
 
@@ -95,7 +97,7 @@ export function MasterNodeCard({ node, isGlobal, api }: { key?: string; node: Ma
 
       <div className="dk-reserve">
         <div><small>Node reserve</small><b>{n0(reserve)}</b><small>AIR</small></div>
-        <div className="apy"><small>Annual yield</small><b>{node.rewardPercentage}%</b><small>≈ {n2(daily)} AIR a day</small></div>
+        <div className="apy"><small>Annual yield</small><b>{paidPct}%</b><small>≈ {n2(daily)} AIR a day</small></div>
       </div>
 
       <div className="dk-seg" role="tablist">
@@ -114,7 +116,7 @@ export function MasterNodeCard({ node, isGlobal, api }: { key?: string; node: Ma
             <Tile label="Paid out" value={n0(node.totalDistributedAir)} note="AIR to date" />
             <Tile label="Deposits" value={n0(node.totalDeposits)} note="AIR" />
             <Tile label="Withdrawals" value={n0(node.totalWithdrawals)} note="AIR" />
-            <Tile label="Connections" value={String(node.totalConnections || peers.length)} note="identity NFTs" />
+            <Tile label="Connections" value={String(Math.max(node.totalConnections || peers.length, api.connected ? 1 : 0))} note="identity NFTs" />
             <Tile label="Active wallets" value={String(terminals)} />
             <Tile label="Creator earnings" value={n2(node.creatorAccruedAir)} note="AIR" />
             <Tile label="Fees in / out" value={`${node.depositFee || 0}% / ${node.withdrawalFee || 0}%`} />

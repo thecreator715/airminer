@@ -25,8 +25,8 @@ function curve(p: [number, number][]) {
 }
 
 /** Gradient line chart of rewards. Coins differ hugely in size, so each line has its own scale. */
-export function RewardChart({ times, series, label, foot, height = 150 }: {
-  times: number[]; series: Series[]; label: (t: number) => string; foot: string; height?: number;
+export function RewardChart({ times, series, label, foot, height = 150, compact, fit }: {
+  times: number[]; series: Series[]; label: (t: number) => string; foot: string; height?: number; compact?: boolean; /** Zoom to the data's own range instead of starting at zero. */ fit?: boolean;
 }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const [hover, setHover] = useState<number | null>(null);
@@ -38,8 +38,9 @@ export function RewardChart({ times, series, label, foot, height = 150 }: {
   const at = hover !== null && hover < times.length ? hover : times.length - 1;
   const lines = series.map((s, k) => {
     const max = Math.max(0, ...s.values);
+    const min = Math.min(max, ...s.values);
     // A small offset keeps lines that rise together from hiding each other.
-    const pts = times.map((t, i) => [x(t), 112 - (max > 0 ? s.values[i] / max : 0) * (104 - k * 13)] as [number, number]);
+    const pts = times.map((t, i) => [x(t), 112 - (max <= 0 ? 0 : fit && max > min ? .08 + .92 * (s.values[i] - min) / (max - min) : s.values[i] / max) * (104 - k * 13)] as [number, number]);
     return { ...s, k, max, pts, path: curve(pts), show: !off.includes(s.name) && max > 0 && times.length > 1 };
   });
 
@@ -52,7 +53,7 @@ export function RewardChart({ times, series, label, foot, height = 150 }: {
   };
 
   return (
-    <div className="rc">
+    <div className={compact ? 'rc compact' : 'rc'}>
       <div className="rc-keys">
         {lines.map(s => (
           <button type="button" key={s.name} aria-pressed={!off.includes(s.name)} title={`Show or hide ${s.name}`}
