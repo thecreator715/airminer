@@ -76,7 +76,7 @@ import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'rec
 import { cn } from './lib/utils';
 import { CHAIN, IS_LUMA, nodeUrl, storageKey, wireAddress, displayAddress, pickNode, rotateNode, NETWORK } from './chain/config';
 import { ChainClient } from './chain/client';
-import { TopBar, Hero, XrplOnly, LumaImport, useChainLabels, useCardSpotlight } from './ui/shell';
+import { NetworkSwitch, TopBar, Hero, XrplOnly, LumaImport, useChainLabels, useCardSpotlight } from './ui/shell';
 import { serverCollect } from './chain/payout';
 import { BatchSending, BatchReceipt, type Receipt } from './ui/batch';
 import { internetMbps } from './chain/netspeed';
@@ -6312,6 +6312,7 @@ export default function App() {
           </div>
           <h1 className="text-lg font-black tracking-tighter glow-text">AIRMINER</h1>
         </div>
+        <NetworkSwitch className="ml-auto mr-2" />
         <button 
           onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
           className="p-2.5 rounded-xl bg-white/5 border border-white/10 text-slate-400 hover:text-white transition-all active:scale-95 shadow-inner"
@@ -6355,6 +6356,8 @@ export default function App() {
               <X size={16} />
             </button>
           </div>
+
+          <NetworkSwitch className="lg:!hidden self-start" />
 
           <nav className="flex flex-col gap-1.5 lg:gap-2 lg:w-full pb-6 lg:pb-0 items-stretch">
             {[

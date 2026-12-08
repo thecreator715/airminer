@@ -20,3 +20,6 @@ main .glass-card:not(.theme-light *) :is(.rounded-xl, .rounded-2xl):is(.bg-white
   box-shadow: none;
 }
 main .glass-card:not(.theme-light *) :is(.text-2xl, .text-3xl, .text-4xl) { text-shadow: none; }
+
+/* On phones the network switch lives in the fixed header, so it is not repeated below it. */
+@media (max-width:1023px){ .topbar .net-switch{display:none} }
