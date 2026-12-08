@@ -49,9 +49,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
 export interface GpuState {
   running: boolean; starting: boolean; error: string; adapter: string; verified: boolean;
-  rate: number; peak: number; hashes: number; since: number; best: number; samples: number[]; level: Level;
+  rate: number; peak: number; hashes: number; since: number; best: number; samples: number[]; level: Level; /** Stop by itself after this many minutes; 0 runs until stopped. */ limit: number;
 }
-export const gpu: GpuState = { running: false, starting: false, error: '', adapter: '', verified: false, rate: 0, peak: 0, hashes: 0, since: 0, best: 0xffffffff, samples: [], level: 'medium' };
+export const gpu: GpuState = { running: false, starting: false, error: '', adapter: '', verified: false, rate: 0, peak: 0, hashes: 0, since: 0, best: 0xffffffff, samples: [], level: 'medium', limit: 0 };
 export const GPU_EVENT = 'airminer-gpu';
 const emit = () => window.dispatchEvent(new Event(GPU_EVENT));
 
@@ -68,6 +68,33 @@ export function gpuTotals(): GpuTotals {
 function track(hashes: number, ms: number, rate: number, started = false) {
   const t = gpuTotals();
   try { localStorage.setItem(TOTALS, JSON.stringify({ hashes: t.hashes + hashes, ms: t.ms + ms, sessions: t.sessions + (started ? 1 : 0), peak: Math.max(t.peak, rate), last: Date.now() })); } catch { /* not saved */ }
+}
+
+/** What this device measured, by day, by power level and by session. */
+export interface GpuLog {
+  days: Record<string, { hashes: number; ms: number; peak: number }>;
+  levels: Partial<Record<Level, { hashes: number; ms: number }>>;
+  sessions: { start: number; ms: number; hashes: number; peak: number; level: Level; bits: number }[];
+}
+const LOG = 'airminer_gpu_log';
+export const dayKey = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+export function gpuLog(): GpuLog {
+  const zero: GpuLog = { days: {}, levels: {}, sessions: [] };
+  try { return { ...zero, ...JSON.parse(localStorage.getItem(LOG) || '{}') }; } catch { return zero; }
+}
+function record(hashes: number, ms: number, rate: number) {
+  const log = gpuLog();
+  const d = (log.days[dayKey(Date.now())] ||= { hashes: 0, ms: 0, peak: 0 });
+  d.hashes += hashes; d.ms += ms; d.peak = Math.max(d.peak, rate);
+  Object.keys(log.days).sort().slice(0, -90).forEach(k => delete log.days[k]);
+  const l = (log.levels[gpu.level] ||= { hashes: 0, ms: 0 });
+  l.hashes += hashes; l.ms += ms;
+  let s = log.sessions.find(x => x.start === gpu.since);
+  if (!s) log.sessions.unshift(s = { start: gpu.since, ms: 0, hashes: 0, peak: 0, level: gpu.level, bits: 0 });
+  s.ms += ms; s.hashes += hashes; s.peak = Math.max(s.peak, rate); s.level = gpu.level;
+  s.bits = gpu.best === 0xffffffff ? 0 : Math.clz32(gpu.best);
+  log.sessions = log.sessions.slice(0, 100);
+  try { localStorage.setItem(LOG, JSON.stringify(log)); } catch { /* not saved */ }
 }
 
 let run = 0;
@@ -148,8 +175,10 @@ export async function startGpu() {
         gpu.samples.push(gpu.rate);
         if (gpu.samples.length > 60) gpu.samples.shift();
         track(windowHashes, elapsed, gpu.rate);
+        record(windowHashes, elapsed, gpu.rate);
         windowHashes = 0; windowStart = performance.now();
         emit();
+        if (gpu.limit && Date.now() - gpu.since >= gpu.limit * 60000) { stopGpu(); }
       }
     }
   } catch (e: any) {

@@ -6538,7 +6538,7 @@ export default function App() {
           { label: 'Ready to collect', value: walletMiners.reduce((a, m) => a + m.accumulatedXrp, 0).toFixed(6), unit: CHAIN.native },
         ]} />
         {currentPage === 'gpu' && (
-          <GpuPage address={activeWallet?.address} seed={activeWallet?.seed}
+          <GpuPage rate={EARNING_RATE_PER_SEC} address={activeWallet?.address} seed={activeWallet?.seed}
             activeMiners={miners.filter(m => m.status === 'active' && m.walletAddress === activeWallet?.address).length} />
         )}
         {currentPage === 'miners' && freeMinerBanner}

@@ -103,6 +103,11 @@ export function GpuMiner({ address, seed, activeMiners }: { address?: string; se
                 <button key={l} type="button" aria-pressed={gpu.level === l} className={gpu.level === l ? 'on' : ''} onClick={() => { gpu.level = l; redraw(n => n + 1); }}>{l}<i>{Math.round(LEVELS[l] * 100)}%</i></button>
               ))}
             </div>
+            <div className="dk-seg" aria-label="Auto stop">
+              {[0, 15, 60, 240].map(m => (
+                <button key={m} type="button" aria-pressed={gpu.limit === m} className={gpu.limit === m ? 'on' : ''} onClick={() => { gpu.limit = m; redraw(n => n + 1); }}>{!m ? 'No auto stop' : m < 60 ? `${m} min` : `${m / 60} h`}</button>
+              ))}
+            </div>
             {owned ? (
               <button type="button" className={`dk-btn wide ${gpu.running ? 'warn' : 'go'}`} disabled={!gpuSupported() || gpu.starting} onClick={() => (gpu.running ? stopGpu() : startGpu())}>
                 {gpu.running ? 'Stop GPU' : gpu.starting ? 'Starting…' : 'Start GPU'}
