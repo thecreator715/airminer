@@ -29,7 +29,7 @@ export function measureSpeed(): Promise<number> {
   running ??= (async () => {
     try {
       let r = await download(2_000_000);
-      if (r.seconds < 0.5) r = await download(Math.min(8_000_000, Math.round(r.rate * 125_000))); // fast line: use a longer sample
+      if (r.seconds < 0.5) r = await download(Math.min(4_000_000, Math.round(r.rate * 125_000))); // fast line: use a longer sample
       mbps = Math.round(r.rate * 10) / 10;
       measuredAt = Date.now();
       samples.push(mbps);
@@ -45,7 +45,7 @@ export function measureSpeed(): Promise<number> {
   return running;
 }
 
-export const LIVE_SECONDS = 20;
+export const LIVE_SECONDS = 30;
 let timer: ReturnType<typeof setInterval> | undefined;
 export const isLive = () => !!timer;
 /** Keeps measuring while the page is visible. */
