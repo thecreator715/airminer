@@ -1,0 +1,22 @@
+.pg{display:flex;flex-direction:column;gap:16px;min-width:0}
+.pg-card{padding:22px;border-radius:24px;border:1px solid rgba(148,163,184,.16);background:radial-gradient(600px 220px at 0 0,rgba(96,165,250,.1),transparent 70%),#0b0d16;display:flex;flex-direction:column;gap:14px}
+.pg-card h3{font-size:17px;font-weight:900;color:#fff}
+.pg-card p{font-size:13px;color:#94a3b8;line-height:1.55}
+.pg-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.pg-choice{text-align:left;padding:16px;border-radius:18px;background:#10131f;border:1px solid rgba(148,163,184,.18)}
+.pg-choice b{display:block;color:#fff;font-weight:900;font-size:14px}
+.pg-choice span{display:block;color:#64748b;font-size:12px;margin-top:2px}
+.pg-choice.on{border-color:#60a5fa;background:linear-gradient(135deg,rgba(59,130,246,.28),rgba(168,85,247,.2));box-shadow:0 0 34px -14px #60a5fa}
+.pg input{padding:12px 14px;border-radius:14px;background:#10131f;border:1px solid #334155;color:#fff;font-size:14px;min-width:0}
+.pg-btn{display:inline-flex;justify-content:center;align-items:center;padding:12px 18px;border-radius:14px;background:linear-gradient(135deg,#3b82f6,#8b5cf6);color:#fff;font-weight:900;font-size:13px;cursor:pointer}
+.pg-btn:disabled,.pg-btn.off{opacity:.4;cursor:default}
+.pg-note{color:#34d399!important}
+.pg-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.pg-bar input{flex:1;min-width:180px}
+.pg-seg{display:flex;gap:4px;padding:4px;border-radius:16px;background:#0b0d16;border:1px solid rgba(148,163,184,.16);max-width:100%;overflow-x:auto}
+.pg-seg button{padding:9px 14px;border-radius:12px;font-size:12px;font-weight:900;color:#94a3b8;white-space:nowrap}
+.pg-seg button.on{background:rgba(96,165,250,.2);color:#fff}
+.pg-seg i{font-style:normal;margin-left:6px;opacity:.6}
+.pg-nodes{display:grid;gap:18px;grid-template-columns:repeat(auto-fill,minmax(min(100%,460px),1fr))}
+.pg-nodes>*{grid-column:auto!important;min-width:0}
+.pg-empty{align-items:center;text-align:center;padding:48px 22px}
