@@ -3,6 +3,7 @@ import { NetworkId, displayAddress, wireAddress } from '../chain/config';
 import { API } from '../chain/claims';
 import { NETS, loadPortfolio, Portfolio } from '../chain/portfolio';
 import './portfolio.css';
+import { WalletMiners } from './adminMiners';
 import { faceIdAvailable, faceIdSetUp, createPasskey, usePasskey } from './passkey';
 
 type Wallet_ = { network: NetworkId; address: string; xrpBalance: string; airBalance: string; platformMiners: number; oracleMiners: number; activeMiners: number; mbps: number; gpu: boolean; lastCollect: number; firstSeen: number; lastSeen: number };
@@ -40,6 +41,7 @@ export function AdminPage() {
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [query, setQuery] = useState('');
+  const [open, setOpen] = useState<{ network: NetworkId; address: string } | null>(null);
   const [form, setForm] = useState({ network: 'XRPL' as NetworkId, address: '', miners: 0, boost: 0, turboHours: 0, blocked: false });
 
   const call = async (path: string, body: object = {}, token = session) => {
@@ -149,10 +151,12 @@ export function AdminPage() {
       {note && <p className="pos">{note}</p>}
     </form>
 
+    {open && <WalletMiners key={open.network + open.address} network={open.network} address={open.address} gifted={grantFor(open.network, open.address)?.miners || 0} onClose={() => setOpen(null)} />}
+
     <section className="pf-card">
       <h4>Wallets <em>app data is what each device reported; purchases are read from the ledger</em></h4>
       <div className="pf-bar"><input placeholder="Search address or chain" value={query} onChange={e => setQuery(e.target.value)} style={input} /></div>
-      <div className="pf-table">
+      <div className="pf-table pf-cards">
         <table>
           <thead><tr>{['Wallet', 'Chain', 'Status', 'Running', 'Bought', 'Paid in', 'Gift / boost', 'GPU', 'Balance', 'AIR', 'Mbps', 'Last claim', 'Last payout', 'First seen', ''].map(h => <th key={h}>{h}</th>)}</tr></thead>
           <tbody>
@@ -164,21 +168,21 @@ export function AdminPage() {
               const shown = w.network === 'LUMA' ? displayAddress(w.address) : w.address;
               return (
                 <tr key={w.network + w.address}>
-                  <td title={shown}>{shown.slice(0, 8)}…{shown.slice(-5)}</td>
-                  <td>{w.network}</td>
-                  <td className={up ? 'pos' : ''}>{up ? 'Online' : w.lastSeen ? when(w.lastSeen) : 'Never opened'}</td>
-                  <td>{w.lastSeen ? `${w.activeMiners}/${(w.platformMiners || 0) + (w.oracleMiners || 0)}` : '—'}</td>
-                  <td>{b?.miners ?? 0}</td>
-                  <td>{b ? b.spent.toFixed(2) : '0'}</td>
-                  <td>{g ? `${g.miners} / +${g.boost}${g.turboUntil > Date.now() ? ' turbo' : ''}${g.blocked ? ' STOPPED' : ''}` : '—'}</td>
-                  <td>{w.gpu ? 'On' : '—'}</td>
-                  <td>{w.xrpBalance ?? '—'}</td>
-                  <td>{w.airBalance ?? '—'}</td>
-                  <td>{w.mbps ?? '—'}</td>
-                  <td>{when(w.lastCollect)}</td>
-                  <td>{p ? `${p.amount} ${p.asset}` : '—'}</td>
-                  <td>{when(w.firstSeen)}</td>
-                  <td><button type="button" onClick={() => edit(w.network, w.address)}>Give</button></td>
+                  <td data-label="Wallet" title={shown}>{shown.slice(0, 8)}…{shown.slice(-5)}</td>
+                  <td data-label="Chain">{w.network}</td>
+                  <td data-label="Status" className={up ? 'pos' : ''}>{up ? 'Online' : w.lastSeen ? when(w.lastSeen) : 'Never opened'}</td>
+                  <td data-label="Running">{w.lastSeen ? `${w.activeMiners}/${(w.platformMiners || 0) + (w.oracleMiners || 0)}` : '—'}</td>
+                  <td data-label="Bought">{b?.miners ?? 0}</td>
+                  <td data-label="Paid in">{b ? b.spent.toFixed(2) : '0'}</td>
+                  <td data-label="Gift / boost">{g ? `${g.miners} / +${g.boost}${g.turboUntil > Date.now() ? ' turbo' : ''}${g.blocked ? ' STOPPED' : ''}` : '—'}</td>
+                  <td data-label="GPU">{w.gpu ? 'On' : '—'}</td>
+                  <td data-label="Balance">{w.xrpBalance ?? '—'}</td>
+                  <td data-label="AIR">{w.airBalance ?? '—'}</td>
+                  <td data-label="Mbps">{w.mbps ?? '—'}</td>
+                  <td data-label="Last claim">{when(w.lastCollect)}</td>
+                  <td data-label="Last payout">{p ? `${p.amount} ${p.asset}` : '—'}</td>
+                  <td data-label="First seen">{when(w.firstSeen)}</td>
+                  <td data-label=""><button type="button" onClick={() => { setOpen({ network: w.network, address: w.address }); setTimeout(() => document.getElementById('miners')?.scrollIntoView({ behavior: 'smooth' }), 50); }}>Miners / NFTs</button><button type="button" onClick={() => edit(w.network, w.address)}>Gift / boost</button></td>
                 </tr>
               );
             })}

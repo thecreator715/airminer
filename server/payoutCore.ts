@@ -138,6 +138,19 @@ async function history(c: Client, account: string) {
   return out;
 }
 
+/** Miner NFTs the operator minted (burnable, so taking one back also ends its earnings). */
+async function giftNfts(c: Client, account: string, issuers: string[]) {
+  const uri = convertStringToHex("AIR MINER PLATFORM MINER");
+  let marker: unknown;
+  let n = 0;
+  do {
+    const r: any = await c.request({ command: "account_nfts", account, limit: 400, marker } as any);
+    n += (r.result.account_nfts || []).filter((t: any) => issuers.includes(t.Issuer) && t.Flags & 1 && t.URI?.toUpperCase() === uri).length;
+    marker = r.result.marker;
+  } while (marker);
+  return n;
+}
+
 /** Settles a payment whose outcome was never seen. Returns the record to carry on from, or "wait". */
 async function settle(c: Client, store: Store, key: string, asset: string, record: Paid | null): Promise<Paid | null | "wait"> {
   const p = record?.pending;
@@ -230,6 +243,11 @@ export async function collect(chain: Chain, env: Record<string, any>, store: Sto
     const txs = await history(c, address);
     let { miners, since } = chain.entitlement(txs, address);
     if (gift && gift.miners > 0) { miners += gift.miners; since = Math.min(since, gift.since); }
+    const given = await giftNfts(c, address, chain.feeWallets);
+    if (given > 0) {
+      miners += given;
+      since = Math.min(since, ...txs.filter((r) => ["NFTokenAcceptOffer", "NFTokenMint"].includes(txOf(r)?.TransactionType) && txOf(r).Account === address && ok(r)).map((r) => when(txOf(r))));
+    }
     if (!Number.isFinite(since)) return [403, { error: "No paid or minted miner was found for this wallet." }];
 
     const info: any = await c.request({ command: "account_info", account: payer.address, ledger_index: "current" } as any);

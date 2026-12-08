@@ -16,6 +16,7 @@ ledger.on('connection', (ws) => ws.on('message', (m) => {
   let result = {};
   if (q.command === 'server_info') result = { info: { build_version: '2.5.0', validated_ledger: { base_fee_xrp: 0.00001, reserve_base_xrp: 1, reserve_inc_xrp: 0.2, seq: 100 }, load_factor: 1, network_id: 0 } };
   if (q.command === 'account_info') result = { account_data: { Balance: '50000000', Sequence: 5 }, ledger_current_index: 100 };
+  if (q.command === 'account_nfts') result = { account_nfts: [] };
   if (q.command === 'account_lines') result = { lines: [{ currency: 'AIR', account: 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M', balance: '1000000' }] };
   if (q.command === 'ledger') result = { ledger_index: 100 };
   if (q.command === 'ledger_current') result = { ledger_current_index: 100 };

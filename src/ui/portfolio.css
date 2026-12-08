@@ -36,3 +36,14 @@
 .pf-table th,.pf-table td{padding:8px 10px;text-align:left;border-bottom:1px solid rgba(148,163,184,.12)}
 .pf-table th{font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:#64748b}
 .pf-table button{padding:5px 10px}
+
+/* Phones: one card per wallet instead of a sideways table. */
+@media (max-width: 640px) {
+  .pf-cards table, .pf-cards tbody, .pf-cards tr, .pf-cards td { display: block; width: 100%; }
+  .pf-cards thead { display: none; }
+  .pf-cards tr { border: 1px solid #334155; border-radius: 14px; padding: 8px 12px; margin-bottom: 10px; }
+  .pf-cards td { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border: 0; text-align: right; white-space: normal; }
+  .pf-cards td::before { content: attr(data-label); color: #64748b; text-align: left; }
+  .pf-cards td:first-child { font-weight: 900; }
+  .pf-cards td:last-child button { flex: 1; }
+}
