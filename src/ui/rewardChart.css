@@ -1,0 +1,36 @@
+.rc{min-width:0;padding:12px;border-radius:18px;background:linear-gradient(180deg,rgba(99,102,241,.07),transparent 60%),#03050b;border:1px solid rgba(148,163,184,.14);display:flex;flex-direction:column;gap:10px}
+.rc-bar{display:flex;gap:4px;justify-content:space-between;flex-wrap:wrap}
+.rc-bar div{display:flex;gap:3px;padding:3px;border-radius:11px;background:rgba(148,163,184,.08)}
+.rc-bar button{padding:5px 10px;border-radius:8px;font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:.06em;color:#64748b}
+.rc-bar button.on{color:#fff;background:linear-gradient(135deg,rgba(99,102,241,.45),rgba(34,211,238,.3))}
+.rc-wrap{display:flex;flex-direction:column;gap:8px;min-width:0}
+.rc-keys{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
+.rc-keys button{text-align:left;min-width:0;padding:8px 10px;border-radius:13px;background:rgba(148,163,184,.06);border:1px solid rgba(148,163,184,.12);position:relative;overflow:hidden}
+.rc-keys button::before{content:'';position:absolute;inset:0 0 auto;height:2px;background:linear-gradient(90deg,var(--from),var(--to))}
+.rc-keys button[aria-pressed=false]{opacity:.38}
+.rc-keys small{display:flex;align-items:center;gap:6px;font-size:9px;font-weight:900;letter-spacing:.12em;text-transform:uppercase;color:#94a3b8}
+.rc-keys i{width:7px;height:7px;border-radius:99px;background:linear-gradient(135deg,var(--from),var(--to))}
+.rc-keys b{display:block;font-size:15px;font-weight:900;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:linear-gradient(90deg,var(--from),var(--to));-webkit-background-clip:text;background-clip:text;color:transparent}
+.rc-keys em{display:block;font-style:normal;font-size:10px;color:#64748b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rc-plot{position:relative;touch-action:pan-y;cursor:crosshair}
+.rc-plot svg{width:100%;height:100%;display:block;overflow:visible}
+.rc-plot path{vector-effect:non-scaling-stroke}
+.rc-plot .line{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.rc-plot .glow{fill:none;stroke-width:9;opacity:.16;stroke-linecap:round}
+.rc-plot .grid{stroke:rgba(148,163,184,.1);stroke-width:1;vector-effect:non-scaling-stroke}
+.rc-plot .cross{stroke:#cbd5e1;stroke-width:1;stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
+.rc-plot p{position:absolute;inset:0;display:grid;place-items:center;font-size:12px;color:#64748b;text-align:center;padding:0 12px}
+.rc-dot{position:absolute;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border-radius:99px;pointer-events:none;box-shadow:0 0 0 3px #03050b,0 0 12px 3px currentColor}
+.rc-dot.live{animation:rc-ping 1.6s ease-in-out infinite}
+.rc-axis{display:flex;justify-content:space-between;gap:8px;font-size:10px;font-weight:700;color:#64748b}
+.rc-axis span:nth-child(2){text-align:center;min-width:0}
+@keyframes rc-ping{50%{transform:scale(1.35)}}
+@media (prefers-reduced-motion:reduce){.rc-dot.live{animation:none}}
+.rc .rc-keys button b{color:transparent}
+.rc{container-type:inline-size}
+@container (max-width:300px){
+  .rc-keys{grid-auto-flow:row;gap:5px}
+  .rc-keys button{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px}
+  .rc-keys em{display:none}
+  .rc-keys b{font-size:13px}
+}

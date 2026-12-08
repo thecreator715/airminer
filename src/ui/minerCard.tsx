@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Copy, Cpu, Flame, Heart, Pause, Play, Radio, Rocket, Server, Square, Trash2, X, Zap, ArrowUpRight, Maximize2, Activity, Gauge, Info } from 'lucide-react';
+import { AlertTriangle, Copy, Cpu, Flame, Heart, Pause, Play, Radio, Rocket, Server, Square, Trash2, X, Zap, ArrowUpRight, Maximize2, Gauge, Info } from 'lucide-react';
 import { CHAIN, IS_LUMA, nodeUrl } from '../chain/config';
 import { ChainClient } from '../chain/client';
 import { HASH_PER_MBPS } from '../chain/speed';
@@ -48,7 +48,7 @@ function stats(m: any, c: CardContext) {
 
 export function MinerCard({ miner: m, ctx, act }: { key?: string; miner: any; ctx: CardContext; act: CardActions }) {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<'core' | 'chart' | 'speed' | 'token'>('core');
+  const [tab, setTab] = useState<'core' | 'speed' | 'token'>('core');
   const kind = KIND[m.minerType] || KIND.platform;
   const Icon = kind.icon;
   const s = stats(m, ctx);
@@ -63,7 +63,7 @@ export function MinerCard({ miner: m, ctx, act }: { key?: string; miner: any; ct
 
   return (
     <article className="dk dk-surface dk-node" data-off={!running} style={(running ? { '--a': kind.a, '--b': kind.b } : {}) as any}
-      onClick={e => { if (!(e.target as HTMLElement).closest('button,a')) setOpen(true); }}>
+      onClick={e => { if (!(e.target as HTMLElement).closest('button,a,.rc')) setOpen(true); }}>
       <div className="dk-node-top">
         <div className="dk-orb" style={{ '--p': `${Math.min(100, (s.live / cap) * 100)}%` } as any}><Icon size={26} /></div>
         <div className="dk-id">
@@ -85,21 +85,21 @@ export function MinerCard({ miner: m, ctx, act }: { key?: string; miner: any; ct
       </div>
 
       <div className="dk-seg" role="tablist">
-        {([['core', 'Core', Gauge], ['chart', 'Today', Activity], ['speed', 'Speed', Zap], ['token', 'Info', Info]] as const).map(([id, label, TabIcon]) => (
+        {([['core', 'Core', Gauge], ['speed', 'Speed', Zap], ['token', 'Info', Info]] as const).map(([id, label, TabIcon]) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}><TabIcon size={12} />{label}</button>
         ))}
       </div>
 
       <div className="dk-body">
-        {tab === 'core' && (
+        {tab === 'core' && <>
           <div className="dk-tiles">
             {rewards.map(r => (
               <div key={r.unit} className="dk-tile"><small>{r.unit}</small><b style={{ color: r.color }} title={String(r.value)}>{fmt(r.value)}</b><em>+{fmt(r.perDay)} / day</em></div>
             ))}
             <div className="dk-tile"><small>Multiplier</small><b>x{m.multiplier.toFixed(1)}</b><em>boost {m.boostLevel} / 10</em></div>
           </div>
-        )}
-        {tab === 'chart' && <EarningsChart id={m.id} height={150} />}
+          <EarningsChart id={m.id} />
+        </>}
         {tab === 'speed' && (
           <div>
             <div className="mc-bar">{s.parts.map(([n, v, col]) => v > 0 && <span key={n} style={{ width: `${(v / cap) * 100}%`, background: col, opacity: s.live ? 1 : .25 }} />)}</div>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { NETWORK, NetworkId, displayAddress, setNetwork } from '../chain/config';
 import { Entry, Kind, NETS, Portfolio, Totals, dailyRewards, loadHistory, loadPortfolio, summarise, toCsv, valueOf } from '../chain/portfolio';
 import { Metrics } from './deck';
+import { COLORS, RewardChart } from './rewardChart';
 import './portfolio.css';
 
 const fmt = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: Math.abs(n) >= 1000 ? 2 : 6 });
@@ -35,6 +36,8 @@ export function PortfolioPage({ address, live }: { address?: string; live: Live 
   const [kind, setKind] = useState<Kind | 'all'>('all');
   const [sheet, setSheet] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [span, setSpan] = useState(30);
+  const [cumulative, setCumulative] = useState(false);
   const [view, setView] = useState<'list' | 'grid'>(() => localStorage.getItem('airminer_token_view') === 'grid' ? 'grid' : 'list');
   const [round, setRound] = useState(0);
   useEffect(() => { if (address) setWho(address); }, [address]);
@@ -73,7 +76,6 @@ export function PortfolioPage({ address, live }: { address?: string; live: Live 
   const s = p && summarise(p);
   const native = NETS[net].native;
   const days = p ? dailyRewards(p) : [];
-  const peak = Math.max(1e-9, ...days.map(d => d.value));
   const today = days[days.length - 1];
   const avg = (n: number) => days.slice(-n).reduce((a, d) => a + d.value, 0) / n;
   const profit = p && s && valueOf(s.pnl, p.prices);
@@ -208,10 +210,21 @@ export function PortfolioPage({ address, live }: { address?: string; live: Live 
         </section>
 
         <section className="dk-surface dk-panel pf">
-          <h3>Rewards received, last 30 days <em>in {native} at today's price</em></h3>
-          <div className="pf-bars">
-            {days.map(d => <i key={d.day} style={{ height: `${Math.max(2, (d.value / peak) * 100)}%` }} className={d.value > 0 ? 'on' : ''} title={`${new Date(d.time).toLocaleDateString()}: ${fmt(d.value)} ${native}`} />)}
+          <h3>Rewards received</h3>
+          <div className="rc-bar">
+            <div>{[['Per day', false], ['Running total', true]].map(([n, v]) => <button type="button" key={String(n)} className={cumulative === v ? 'on' : ''} onClick={() => setCumulative(v as boolean)}>{n}</button>)}</div>
+            <div>{[7, 14, 30].map(n => <button type="button" key={n} className={span === n ? 'on' : ''} onClick={() => setSpan(n)}>{n}D</button>)}</div>
           </div>
+          <RewardChart height={220} times={days.slice(-span).map(d => d.time)} label={t => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+            foot={p.truncated ? `From the latest ${p.entries.length} transactions` : 'Each coin on its own scale'}
+            series={[
+              { name: native, ...COLORS.native },
+              ...(net === 'LUMA' ? [] : [{ name: 'AIR', ...COLORS.air }]),
+              { name: NETS[net].stable, ...COLORS.stable },
+            ].map(x => {
+              let sum = 0;
+              return { ...x, values: days.slice(-span).map(d => cumulative ? (sum += d.moves[x.name] || 0) : (d.moves[x.name] || 0)) };
+            })} />
         </section>
 
         <section className="dk-surface dk-panel pf">
