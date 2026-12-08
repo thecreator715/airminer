@@ -42,3 +42,11 @@
   .nc-kpis:has(> :nth-child(6):last-child) .nc-kpi { padding-left: 10px; padding-right: 10px; min-width: 0; }
   .nc-kpis:has(> :nth-child(6):last-child) .nc-kpi b { font-size: clamp(13px, 1.9cqw, 18px); }
 }
+
+/* Side by side, the command center is as tall as the node card and its charts take up the spare room. */
+@media (min-width: 1101px) {
+  .nc { align-items: stretch; }
+  .nc-main > .rc { flex: 1 0 auto; }
+  .nc-main > .rc .rc-plot { flex: 1 0 auto; height: auto !important; min-height: 220px; }
+  .nc-main > .rc .rc-plot svg { position: absolute; inset: 0; }
+}
