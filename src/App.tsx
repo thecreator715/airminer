@@ -90,6 +90,7 @@ import { AboutPage } from './ui/about';
 import { FreeMinerBanner } from './ui/freeMiner';
 import { MasterNodeCard } from './ui/masterNodeCard';
 import { PayoutBalances } from './ui/payoutBalances';
+import { ActivityStats, EstimateChart } from './ui/pageStats';
 import { PortfolioPage } from './ui/portfolio';
 import { fetchGrant, grantBonus, grantOf, reconcileGifts } from './chain/grants';
 import { GpuPage } from './ui/gpuPage';
@@ -7218,7 +7219,7 @@ export default function App() {
           )}
 
           {currentPage === 'portfolio' && <PortfolioPage address={activeWallet?.address} live={portfolioLive()} />}
-          {currentPage === 'estimates' && <div className="mb-6"><PayoutBalances /></div>}
+          {currentPage === 'estimates' && <div className="mb-6 flex flex-col gap-6"><PayoutBalances /><EstimateChart perDay={portfolioLive().perDay} /></div>}
           {currentPage === 'estimates' && (
             <motion.div
               key="estimates"
@@ -8603,6 +8604,7 @@ export default function App() {
 
               {activeWallet ? (
                 <div className="space-y-6">
+                  <ActivityStats rows={walletTransactions} address={activeWallet.address} events={activityLogs.length} />
                   {/* Platform Internal Activity */}
                   <div className="glass-card overflow-hidden">
                     <div className="p-4 bg-white/5 border-b border-white/10 flex justify-between items-center">

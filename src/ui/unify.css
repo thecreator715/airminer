@@ -1,0 +1,22 @@
+/* Every page uses the same card as the newest panels: calm surface, thin edge, rounded tiles inside. */
+main .glass-card:not(.theme-light *),
+main .grid > .glass-card:not(.theme-light *):hover,
+main .glass-card:not(.theme-light *):hover {
+  border: 1px solid rgba(148,163,184,.14);
+  border-radius: 28px;
+  background: linear-gradient(180deg, rgba(255,255,255,.035), transparent 120px), #080b14;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 30px 60px -40px #000;
+  transform: none;
+}
+main .grid > .glass-card:not(.theme-light *):hover { border-color: rgb(var(--c) / .4); }
+main .glass-card:not(.theme-light *)::before,
+main .glass-card:not(.theme-light *)::after { display: none; }
+main .active-mining-card:not(.theme-light *) { border-color: rgb(var(--c) / .5); }
+main .glass-card:not(.theme-light *) :is(.rounded-xl, .rounded-2xl):is(.bg-white\/5, .bg-black\/20, .bg-black\/40, .bg-slate-900\/50, .bg-slate-800\/50) {
+  border-radius: 18px;
+  background-color: rgba(148,163,184,.055);
+  background-image: none;
+  border-color: rgba(148,163,184,.12);
+  box-shadow: none;
+}
+main .glass-card:not(.theme-light *) :is(.text-2xl, .text-3xl, .text-4xl) { text-shadow: none; }

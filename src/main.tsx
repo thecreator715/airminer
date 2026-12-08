@@ -8,6 +8,7 @@ import { AdminPage } from './ui/admin';
 import { guardStorage } from './chain/storageGuard';
 import './index.css';
 import './ui/aurora.css';
+import './ui/unify.css';
 
 guardStorage();
 const isAdmin = /\/admin\/?$/.test(location.pathname) || location.hash === '#admin';
