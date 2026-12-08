@@ -24,7 +24,16 @@ export class ChainClient extends Client {
         return original(tx, ...rest);
       };
     }
-    const raw = this.request.bind(this) as (req: any) => Promise<any>;
+    const once = this.request.bind(this) as (req: any) => Promise<any>;
+    // Busy public servers refuse reads for a moment; without a retry a wallet looks empty.
+    const raw = async (req: any) => {
+      for (let attempt = 0; ; attempt++) {
+        try { return await once(req); } catch (e: any) {
+          if (attempt >= 3 || !['tooBusy', 'slowDown'].includes(e?.data?.error)) throw e;
+          await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
+        }
+      }
+    };
     (this as any).request = async (req: any) => {
       const res = await raw(req);
       // account_nfts returns one page (100 by default); follow the marker so large wallets are counted in full.
