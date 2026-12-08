@@ -1,4 +1,5 @@
 import io from 'socket.io-client';
+import { walletBoostPerMiner, walletBoostTotal } from './chain/speed';
 import { isUsdActive } from './chain/activation';
 import { UsdActivation } from './ui/activation';
 import React, { useState, useEffect, useRef } from 'react';
@@ -743,13 +744,15 @@ export default function App() {
     setActivityLogs(prev => [newLog, ...prev].slice(0, 50));
   };
 
-  const getWalletBoostPerMiner = (minersList: MinerData[]) => {
-    const activeWallet = activeWalletIndexRef.current !== null ? walletsRef.current[activeWalletIndexRef.current] : null;
-    const airNodesBoost = (activeWallet?.airNodes || 0) * 10;
-    const airBalanceBoost = Math.floor(Number(activeWallet?.airBalance || 0) / 10000) * 0.10;
-    const totalWalletBoost = airNodesBoost + airBalanceBoost;
-    const activeMinersCount = minersList.filter(m => m.status === 'active' && (m.minerType !== 'oracle' || m.walletAddress === activeWallet?.address)).length;
-    return activeMinersCount > 0 ? totalWalletBoost / activeMinersCount : 0;
+  // The issuer of AIR cannot hold its own token, so it earns no holding boost.
+  const airHeldBy = (address?: string) => {
+    if (!address || address === AIR_ISSUER) return 0;
+    return Number(walletsRef.current.find(w => w.address === address)?.airBalance || 0);
+  };
+
+  const getWalletBoostPerMiner = (minersList: MinerData[], address?: string) => {
+    const owner = address ?? (activeWalletIndexRef.current !== null ? walletsRef.current[activeWalletIndexRef.current]?.address : undefined);
+    return walletBoostPerMiner(minersList, owner, airHeldBy(owner));
   };
 
   const fetchGlobalMiners = async () => {
@@ -1540,7 +1543,6 @@ export default function App() {
         const elapsed = (Date.now() - parseInt(lastUpdated)) / 1000;
         if (elapsed > 1) {
             setMiners(prevMiners => {
-                const walletBoost = getWalletBoostPerMiner(prevMiners);
                 return prevMiners.map(miner => {
                     const isServiceFeePaid = isMinerFeePaid(miner, prevMiners);
                     let targetStatus = miner.status;
@@ -1550,10 +1552,10 @@ export default function App() {
                         if (!isServiceFeePaid) {
                             return { ...miner, status: 'stopped' };
                         }
-                        const speed = 25; 
+                        const speed = Number((navigator as any).connection?.downlink) || 0; 
                         const activeMinersCount = miners.filter(m => m.status === 'active').length;
                         const offlineNetworkBonus = activeMinersCount > 0 ? speed / activeMinersCount : 0;
-                        const totalSpeed = (miner.minerType === 'oracle' ? 100 : (10 + miner.boostLevel + (miner.turboUntil && miner.turboUntil > Date.now() ? (miner.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (miner.nitroUntil && miner.nitroUntil > Date.now() ? (miner.nitroBonusMbps || 0) : 0) + walletBoost)) + offlineNetworkBonus;
+                        const totalSpeed = (miner.minerType === 'oracle' ? 100 : (10 + miner.boostLevel + (miner.turboUntil && miner.turboUntil > Date.now() ? (miner.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (miner.nitroUntil && miner.nitroUntil > Date.now() ? (miner.nitroBonusMbps || 0) : 0) + getWalletBoostPerMiner(prevMiners, miner.walletAddress))) + offlineNetworkBonus;
                         const hashPower = totalSpeed * 0.5;
                         const effectiveMultiplier = miner.minerType === 'oracle' ? 1.0 : miner.multiplier;
                         const reward = (hashPower * elapsed * EARNING_RATE_PER_SEC * effectiveMultiplier);
@@ -1579,9 +1581,9 @@ export default function App() {
     if (miningStats.isMining) {
       miningIntervalRef.current = setInterval(() => {
         const connection = (navigator as any).connection;
-        const baseSpeed = connection ? connection.downlink : 25;
-        const fluctuation = (Math.random() - 0.5) * 5; 
-        const speed = Math.max(1, baseSpeed + fluctuation);
+        // Only a speed the browser really reports counts; nothing is assumed when it reports none.
+        const baseSpeed = Number(connection?.downlink) || 0;
+        const speed = baseSpeed;
         
         setMiningStats(prev => ({ ...prev, currentSpeed: speed }));
 
@@ -1635,7 +1637,6 @@ export default function App() {
         }
 
         setMiners(prevMiners => {
-          const walletBoost = getWalletBoostPerMiner(prevMiners);
           const activeMinersCount = prevMiners.filter(m => m.status === 'active').length;
           const currentNetworkBonus = activeMinersCount > 0 ? speed / activeMinersCount : 0;
           
@@ -1648,7 +1649,7 @@ export default function App() {
               if (!isServiceFeePaid) {
                 return { ...miner, status: 'stopped' };
               }
-              const totalSpeed = (miner.minerType === 'oracle' ? 100 : (10 + miner.boostLevel + (miner.turboUntil && miner.turboUntil > Date.now() ? (miner.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (miner.nitroUntil && miner.nitroUntil > Date.now() ? (miner.nitroBonusMbps || 0) : 0) + (airBoost.active ? airBoost.bonusMbps : 0) + (nitroBoost.active ? nitroBoost.bonusMbps : 0) + walletBoost)) + currentNetworkBonus;
+              const totalSpeed = (miner.minerType === 'oracle' ? 100 : (10 + miner.boostLevel + (miner.turboUntil && miner.turboUntil > Date.now() ? (miner.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (miner.nitroUntil && miner.nitroUntil > Date.now() ? (miner.nitroBonusMbps || 0) : 0) + (airBoost.active ? airBoost.bonusMbps : 0) + (nitroBoost.active ? nitroBoost.bonusMbps : 0) + getWalletBoostPerMiner(prevMiners, miner.walletAddress))) + currentNetworkBonus;
               const hashPower = totalSpeed * 0.5;
               const effectiveMultiplier = miner.minerType === 'oracle' ? 1.0 : miner.multiplier;
               const reward = (hashPower * EARNING_RATE_PER_SEC * effectiveMultiplier);
@@ -5759,16 +5760,17 @@ export default function App() {
   const totalBoost = miners.filter(m => m.walletAddress === activeWallet?.address).reduce((acc, m) => acc + m.boostLevel, 0);
   const totalTurboBoost = activeMiners.reduce((acc, m) => acc + (m.turboUntil && m.turboUntil > Date.now() ? (m.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (airBoost.active ? airBoost.bonusMbps : 0), 0);
   const totalNitroBoost = activeMiners.reduce((acc, m) => acc + (m.nitroUntil && m.nitroUntil > Date.now() ? (m.nitroBonusMbps || 0) : 0) + (nitroBoost.active ? nitroBoost.bonusMbps : 0), 0);
-  const walletBoost = getWalletBoostPerMiner(miners.filter(m => m.walletAddress === activeWallet?.address));
+  const walletBoost = getWalletBoostPerMiner(miners, activeWallet?.address);
+  const walletBoostSum = walletBoostTotal(miners, activeWallet?.address, airHeldBy(activeWallet?.address));
 
-  const totalFleetSpeed = miningStats.currentSpeed + (activeMiners.length > 0
+  const totalFleetSpeed = (activeMiners.length > 0 ? miningStats.currentSpeed : 0) + (activeMiners.length > 0
     ? activeMiners.reduce((acc, m) => {
         const mSpeed = m.minerType === 'oracle' ? 100 : (10 + m.boostLevel + (m.turboUntil && m.turboUntil > Date.now() ? (m.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (m.nitroUntil && m.nitroUntil > Date.now() ? (m.nitroBonusMbps || 0) : 0) + (airBoost.active ? airBoost.bonusMbps : 0) + (nitroBoost.active ? nitroBoost.bonusMbps : 0) + walletBoost);
         return acc + mSpeed;
       }, 0)
     : 0);
 
-  const fleetHashPower = (miningStats.currentSpeed * 0.5) + (activeMiners.length > 0 
+  const fleetHashPower = (activeMiners.length > 0 ? miningStats.currentSpeed * 0.5 : 0) + (activeMiners.length > 0 
     ? activeMiners.reduce((acc, m) => {
         const mSpeed = m.minerType === 'oracle' ? 100 : (10 + m.boostLevel + (m.turboUntil && m.turboUntil > Date.now() ? (m.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (m.nitroUntil && m.nitroUntil > Date.now() ? (m.nitroBonusMbps || 0) : 0) + (airBoost.active ? airBoost.bonusMbps : 0) + (nitroBoost.active ? nitroBoost.bonusMbps : 0) + walletBoost);
         return acc + mSpeed * 0.5;
@@ -7763,11 +7765,12 @@ export default function App() {
                 <span className="text-white">+10.0</span>
                 <span className="text-indigo-400">Net +{networkBonus.toFixed(1)}</span>
                 <span className="text-blue-400">Boost +{miner.boostLevel}</span>
+                {walletBoost > 0 && <span className="text-cyan-400">Wallet +{walletBoost.toFixed(1)}</span>}
                 {miner.turboUntil && miner.turboUntil > Date.now() && <span className="text-orange-400">TURBO +{miner.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS}</span>}
                 {miner.nitroUntil && miner.nitroUntil > Date.now() && <span className="text-purple-400">NITRO +{miner.nitroBonusMbps}</span>}
                 {airBoost.active && <span className="text-amber-400">Global TURBO +{airBoost.bonusMbps}</span>}
                 {nitroBoost.active && <span className="text-purple-400">Global NITRO +{nitroBoost.bonusMbps}</span>}
-                <span className="text-emerald-400 font-black">Total {(10 + miner.boostLevel + (miner.turboUntil && miner.turboUntil > Date.now() ? (miner.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (miner.nitroUntil && miner.nitroUntil > Date.now() ? (miner.nitroBonusMbps || 0) : 0) + (airBoost.active ? airBoost.bonusMbps : 0) + (nitroBoost.active ? nitroBoost.bonusMbps : 0) + networkBonus).toFixed(1)} Mbps</span>
+                <span className="text-emerald-400 font-black">Total {(10 + miner.boostLevel + (miner.turboUntil && miner.turboUntil > Date.now() ? (miner.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (miner.nitroUntil && miner.nitroUntil > Date.now() ? (miner.nitroBonusMbps || 0) : 0) + (airBoost.active ? airBoost.bonusMbps : 0) + (nitroBoost.active ? nitroBoost.bonusMbps : 0) + walletBoost + networkBonus).toFixed(1)} Mbps</span>
               </>
             )}
           </div>
@@ -8300,7 +8303,7 @@ export default function App() {
                   <span className="text-[10px] lg:text-xs font-bold text-slate-500 uppercase tracking-widest">Total Boost</span>
                   <div className="flex flex-col mt-1 lg:mt-2">
                     <div className="flex items-baseline gap-1 lg:gap-2">
-                      <span className="text-2xl lg:text-4xl font-black text-blue-400 tabular-nums">+{totalBoost + totalTurboBoost}</span>
+                      <span className="text-2xl lg:text-4xl font-black text-blue-400 tabular-nums">+{Number((totalBoost + totalTurboBoost + totalNitroBoost + walletBoostSum).toFixed(1))}</span>
                       <span className="text-[10px] lg:text-sm font-bold text-slate-500">Mbps</span>
                     </div>
                     {totalTurboBoost > 0 && (
@@ -8835,11 +8838,12 @@ export default function App() {
                                           <span className="text-slate-500">Base <span className="text-white">+10.0</span></span>
                                           <span className="text-indigo-400">Net <span className="font-black">+{networkBonus.toFixed(1)}</span></span>
                                           <span className="text-blue-400">Boost <span className="font-black">+{miner.boostLevel}</span></span>
+                                          {walletBoost > 0 && <span className="text-cyan-400">Wallet +{walletBoost.toFixed(1)}</span>}
                                           {miner.turboUntil && miner.turboUntil > Date.now() && <span className="text-orange-400">TURBO <span className="font-black">+{miner.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS}</span></span>}
                                           {miner.nitroUntil && miner.nitroUntil > Date.now() && <span className="text-purple-400">NITRO <span className="font-black">+{miner.nitroBonusMbps}</span></span>}
                                           {airBoost.active && <span className="text-amber-400">Global TURBO <span className="font-black">+{airBoost.bonusMbps}</span></span>}
                                           {nitroBoost.active && <span className="text-purple-400">Global NITRO <span className="font-black">+{nitroBoost.bonusMbps}</span></span>}
-                                          <span className="text-emerald-400 font-black">Total {(10 + miner.boostLevel + (miner.turboUntil && miner.turboUntil > Date.now() ? (miner.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (miner.nitroUntil && miner.nitroUntil > Date.now() ? (miner.nitroBonusMbps || 0) : 0) + (airBoost.active ? airBoost.bonusMbps : 0) + (nitroBoost.active ? nitroBoost.bonusMbps : 0) + networkBonus).toFixed(1)} Mbps</span>
+                                          <span className="text-emerald-400 font-black">Total {(10 + miner.boostLevel + (miner.turboUntil && miner.turboUntil > Date.now() ? (miner.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (miner.nitroUntil && miner.nitroUntil > Date.now() ? (miner.nitroBonusMbps || 0) : 0) + (airBoost.active ? airBoost.bonusMbps : 0) + (nitroBoost.active ? nitroBoost.bonusMbps : 0) + walletBoost + networkBonus).toFixed(1)} Mbps</span>
                                         </>
                                       )}
                                     </div>
@@ -12493,7 +12497,7 @@ export default function App() {
                     <Zap size={24} />
                   </div>
                   <div className="text-right">
-                    <div className="text-3xl font-black text-white">+{getWalletBoostPerMiner(miners).toFixed(2)}</div>
+                    <div className="text-3xl font-black text-white">+{walletBoostSum.toFixed(2)}</div>
                     <div className="text-xs font-bold text-slate-500 uppercase tracking-widest">Total Boost (Mbps)</div>
                   </div>
                 </div>
