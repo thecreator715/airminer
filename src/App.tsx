@@ -78,6 +78,7 @@ import { CHAIN, IS_LUMA, nodeUrl, storageKey, wireAddress, displayAddress, pickN
 import { ChainClient } from './chain/client';
 import { TopBar, Hero, XrplOnly, LumaImport, useChainLabels, useCardSpotlight } from './ui/shell';
 import { serverCollect } from './chain/payout';
+import { BatchSending, BatchReceipt, type Receipt } from './ui/batch';
 import { internetMbps } from './chain/netspeed';
 import { SpeedCard } from './ui/speedCard';
 import { MinerCard } from './ui/minerCard';
@@ -522,6 +523,7 @@ export default function App() {
 
   // Collect All State
   const [collectAllState, setCollectAllState] = useState<{
+    receipt?: Receipt;
     isOpen: boolean;
     status: 'idle' | 'processing' | 'completed' | 'error';
     minersToCollect: {
@@ -3613,7 +3615,7 @@ export default function App() {
     if (!autoCollectConfig.enabled || !autoCollectConfig.nextCollectTime) return;
 
     const checkAutoCollect = () => {
-      if (Date.now() >= autoCollectConfig.nextCollectTime!) {
+      if (!collectingRef.current && Date.now() >= autoCollectConfig.nextCollectTime!) {
         // Time to collect
         const data = prepareCollectAllData();
         const currentWallet = activeWalletIndex !== null ? wallets[activeWalletIndex] : null;
@@ -3627,7 +3629,7 @@ export default function App() {
             currentIndex: 0,
             report: data?.report || { air: 0, xrp: 0, rlusd: 0, count: 0, skipped: 0 }
           });
-          startCollectAll(data?.minersToCollect || [], 0);
+          startCollectAll(data?.minersToCollect || [], true);
         }
         
         // Set next collect time
@@ -3644,12 +3646,15 @@ export default function App() {
     return () => clearInterval(interval);
   }, [autoCollectConfig, miners, activeWalletIndex]);
 
-  const startCollectAll = async (minersToProcess = collectAllState.minersToCollect, startIndex = collectAllState.currentIndex) => {
-    if (activeWalletIndex === null) return;
-    setCollectAllState(prev => ({ ...prev, status: 'processing', error: undefined }));
+  const startCollectAll = async (minersToProcess = collectAllState.minersToCollect, auto = false) => {
+    if (activeWalletIndex === null || collectingRef.current) return;
+    setCollectAllState(prev => ({ ...prev, status: 'processing', error: undefined, receipt: undefined }));
 
-    const ok = await collectViaServer(minersToProcess.map(m => ({ id: m.id, xrp: m.xrp, rlusd: m.rlusd, air: m.air })));
-    setCollectAllState(prev => ({ ...prev, isOpen: ok ? false : prev.isOpen, status: ok ? 'completed' : 'error', error: ok ? undefined : 'Collection did not complete. See the message for details.' }));
+    const receipt = await collectViaServer(minersToProcess.map(m => ({ id: m.id, name: m.name, xrp: m.xrp, rlusd: m.rlusd, air: m.air })), true);
+    if (!receipt) return;
+    const paid = receipt.assets.length > 0;
+    // An automatic collect that went fully through closes itself; the activity log keeps the record.
+    setCollectAllState(prev => ({ ...prev, receipt, status: paid ? 'completed' : 'error', isOpen: auto && paid && !receipt.failed.length ? false : prev.isOpen, error: paid ? undefined : receipt.failed.join('; ') || 'Nothing to collect yet.' }));
     // Passive AIR is separate from miner rewards and is collected from its own card.
   };
 
@@ -3700,45 +3705,65 @@ export default function App() {
     await collectViaServer([{ id: minerId, xrp: totalXrp, rlusd: totalRlusd, air: totalAir }]);
   };
 
-  const collectViaServer = async (items: { id: string; xrp: number; rlusd: number; air: number }[]) => {
-    if (activeWalletIndex === null) return false;
+  const collectingRef = useRef(false);
+  const collectViaServer = async (items: { id: string; name?: string; xrp: number; rlusd: number; air: number }[], batch = false): Promise<Receipt | null> => {
+    if (activeWalletIndex === null) return null;
+    if (collectingRef.current) {
+      if (!batch) setTxModal({ isOpen: true, status: 'error', message: 'A payout is already being sent. Try again in a few seconds.' });
+      return null;
+    }
+    collectingRef.current = true;
+    const started = Date.now();
     const index = activeWalletIndex;
     const address = wallets[index].address;
-    setTxModal({ isOpen: true, status: 'processing', message: `Requesting ${CHAIN.native} payout...` });
-    const ids = new Set(items.map(i => i.id));
+    if (!batch) setTxModal({ isOpen: true, status: 'processing', message: 'Sending your payout...' });
+    const mine = new Map(items.map(i => [i.id, i]));
+    const rows = new Map(items.map(i => [i.id, { id: i.id, name: i.name || 'Miner', amounts: [] as { asset: string; amount: number }[] }]));
+    const assets: Receipt['assets'] = [];
     const sum = (k: 'xrp' | 'rlusd' | 'air') => items.reduce((a, i) => a + (i[k] || 0), 0);
     const parts = [
-      { asset: CHAIN.native, amount: sum('xrp'), miner: 'accumulatedXrp', total: 'totalCollectedXrp', trust: true },
-      { asset: CHAIN.stable, amount: sum('rlusd'), miner: 'accumulatedRlusd', total: 'totalCollectedRlusd', trust: hasRlusdTrustline },
-      ...(IS_LUMA ? [] : [{ asset: 'AIR', amount: sum('air'), miner: 'accumulatedAir', total: 'totalCollectedAir', trust: hasTrustline }]),
+      { asset: CHAIN.native, key: 'xrp' as const, amount: sum('xrp'), miner: 'accumulatedXrp', total: 'totalCollectedXrp', trust: true },
+      { asset: CHAIN.stable, key: 'rlusd' as const, amount: sum('rlusd'), miner: 'accumulatedRlusd', total: 'totalCollectedRlusd', trust: hasRlusdTrustline },
+      ...(IS_LUMA ? [] : [{ asset: 'AIR', key: 'air' as const, amount: sum('air'), miner: 'accumulatedAir', total: 'totalCollectedAir', trust: hasTrustline }]),
     ];
     const net = 1 - getCollectionFeeRate(address);
     const done: string[] = [];
     const failed: string[] = [];
     let hash = '';
-    for (const { asset, amount, miner, total, trust } of parts) {
-      if (amount * net < 0.000001) continue;
+    const due = parts.filter(p => p.amount * net >= 0.000001);
+    for (const p of due) if (!p.trust) failed.push(`${p.asset}: set the ${p.asset} trustline first`);
+    const sending = due.filter(p => p.trust);
+    if (sending.length) {
       try {
-        if (!trust) throw new Error(`set the ${asset} trustline first`);
-        const r = await serverCollect(wallets[index].seed, asset, amount * net);
-        hash = r.hash;
-        done.push(`${r.paid.toFixed(6)} ${asset}`);
-        // The server may pay only part (earning limits); keep the rest as pending.
-        const left = 1 - Math.min(1, (r.paid + 0.000001) / (amount * net));
-        setMiners(prev => prev.map((m: any) => ids.has(m.id) ? { ...m, [miner]: (m[miner] || 0) * left, lastCollectTime: Date.now() } : m));
-        setWallets(prev => prev.map((w: any, i) => i !== index ? w : { ...w, [total]: (w[total] || 0) + r.paid }));
+        const results = await serverCollect(wallets[index].seed, sending.map(p => ({ asset: p.asset, amount: p.amount * net })));
+        for (const r of results) {
+          const part = sending.find(p => p.asset === r.asset);
+          if (!part) continue;
+          if (!r.paid) { failed.push(`${r.asset}: ${r.error}`); continue; }
+          hash = r.hash!;
+          done.push(`${r.paid.toFixed(6)} ${r.asset}`);
+          // The server may pay only part (earning limits). Take off just what was paid, so anything
+          // earned while the payment was confirming stays pending.
+          const share = Math.min(1, (r.paid + 0.000001) / (part.amount * net));
+          const paid = r.paid;
+          assets.push({ asset: r.asset, paid, hash: r.hash! });
+          for (const i of items) if (i[part.key] > 0) rows.get(i.id)!.amounts.push({ asset: r.asset, amount: i[part.key] * share });
+          setMiners(prev => prev.map((m: any) => mine.has(m.id) ? { ...m, [part.miner]: Math.max(0, (m[part.miner] || 0) - mine.get(m.id)![part.key] * share), lastCollectTime: Date.now() } : m));
+          setWallets(prev => prev.map((w: any, i) => i !== index ? w : { ...w, [part.total]: (w[part.total] || 0) + paid }));
+        }
       } catch (e: any) {
-        failed.push(`${asset}: ${e.message}`);
+        failed.push(e.message);
       }
     }
+    collectingRef.current = false;
     if (done.length) {
-      addLog('collect', `Collected ${CHAIN.native} rewards`, done.join(' / '), hash);
-      setTxModal({ isOpen: true, status: 'success', message: `Collected ${done.join(' and ')}${failed.length ? `. Not collected - ${failed.join('; ')}` : ''}`, txHash: hash });
+      addLog('collect', `Collected rewards from ${items.length} miner${items.length === 1 ? '' : 's'}`, done.join(' / '), hash);
+      if (!batch) setTxModal({ isOpen: true, status: 'success', message: `Collected ${done.join(' and ')}${failed.length ? `. Not collected - ${failed.join('; ')}` : ''}`, txHash: hash });
       refreshBalance(index);
-    } else {
+    } else if (!batch) {
       setTxModal({ isOpen: true, status: 'error', message: failed.join('; ') || 'Nothing to collect yet.' });
     }
-    return done.length > 0 && failed.length === 0;
+    return { assets, failed, rows: [...rows.values()].filter(r => r.amounts.length), seconds: Math.max(1, Math.round((Date.now() - started) / 1000)) };
   };
 
   const setMinerStatus = (minerId: string, status: MinerData['status']) => {
@@ -12364,14 +12389,14 @@ export default function App() {
                 <>
                   <p className="text-slate-400 mb-6 text-sm">
                     You are about to collect rewards from <span className="text-white font-bold">{collectAllState.minersToCollect.length}</span> eligible miners.
-                    This will process <span className="text-white font-bold">{collectAllState.minersToCollect.length}</span> individual transactions.
+                    They are all paid together in one batch.
                   </p>
 
                   <div className="space-y-2 mb-8 text-left">
                     <div className="p-4 bg-white/5 rounded-xl border border-white/10">
                       <div className="flex justify-between items-center mb-1">
-                        <span className="text-[10px] font-bold text-slate-500 uppercase">Total XRP to Collect</span>
-                        <span className="text-xs font-black text-white">{collectAllState.report.totalXrp.toFixed(4)} XRP</span>
+                        <span className="text-[10px] font-bold text-slate-500 uppercase">Total {CHAIN.native} to Collect</span>
+                        <span className="text-xs font-black text-white">{collectAllState.report.totalXrp.toFixed(4)} {CHAIN.native}</span>
                       </div>
                     </div>
                     
@@ -12386,15 +12411,15 @@ export default function App() {
 
                     <div className="p-4 bg-white/5 rounded-xl border border-white/10">
                       <div className="flex justify-between items-center mb-1">
-                        <span className="text-[10px] font-bold text-slate-500 uppercase">Total RLUSD to Collect</span>
+                        <span className="text-[10px] font-bold text-slate-500 uppercase">Total {CHAIN.stable} to Collect</span>
                         <span className="text-xs font-black text-white">
-                          {collectAllState.report.totalRlusd < 1 ? collectAllState.report.totalRlusd.toFixed(4) : Math.floor(collectAllState.report.totalRlusd).toLocaleString()} RLUSD
+                          {collectAllState.report.totalRlusd < 1 ? collectAllState.report.totalRlusd.toFixed(4) : Math.floor(collectAllState.report.totalRlusd).toLocaleString()} {CHAIN.stable}
                         </span>
                       </div>
                     </div>
 
                     <div className="p-2 bg-blue-500/10 rounded-xl border border-blue-500/20 text-center">
-                      <span className="text-[10px] font-bold text-blue-400 tracking-tight">Time: ~{Math.ceil((collectAllState.minersToCollect.length * 10) / 60)}m ({collectAllState.minersToCollect.length} units)</span>
+                      <span className="text-[10px] font-bold text-blue-400 tracking-tight">One batch for all {collectAllState.minersToCollect.length} units, about 10 seconds</span>
                     </div>
                   </div>
 
@@ -12415,25 +12440,7 @@ export default function App() {
                 </>
               )}
 
-              {collectAllState.status === 'processing' && (
-                <div className="py-8">
-                  <div className="w-16 h-16 border-4 border-emerald-500/20 border-t-emerald-500 rounded-full animate-spin mx-auto mb-6" />
-                  <h3 className="text-xl font-bold text-white mb-2">Processing...</h3>
-                  <p className="text-emerald-400 font-bold mb-4">
-                    Miner {collectAllState.currentIndex + 1} of {collectAllState.minersToCollect.length}
-                  </p>
-                  <p className="text-sm text-slate-400">
-                    Collecting from: <span className="text-white font-bold">{collectAllState.minersToCollect[collectAllState.currentIndex]?.name}</span>
-                  </p>
-                  <div className="w-full bg-white/5 rounded-full h-2 mt-6 overflow-hidden">
-                    <div 
-                      className="bg-emerald-500 h-full transition-all duration-500"
-                      style={{ width: `${((collectAllState.currentIndex) / collectAllState.minersToCollect.length) * 100}%` }}
-                    />
-                  </div>
-                  <p className="text-xs text-slate-500 mt-4">Please do not close this window.</p>
-                </div>
-              )}
+              {collectAllState.status === 'processing' && <BatchSending count={collectAllState.minersToCollect.length} />}
 
               {collectAllState.status === 'completed' && (
                 <div className="py-8">
@@ -12441,7 +12448,7 @@ export default function App() {
                     <Check size={32} />
                   </div>
                   <h3 className="text-xl font-bold text-white mb-2">Collection Complete!</h3>
-                  <p className="text-slate-400 mb-8">Successfully collected rewards from all eligible miners.</p>
+                  {collectAllState.receipt && <BatchReceipt receipt={collectAllState.receipt} />}
                   <button 
                     onClick={() => setCollectAllState(prev => ({ ...prev, isOpen: false }))}
                     className="w-full py-4 bg-emerald-500 text-white rounded-2xl font-black hover:bg-emerald-600 transition-all shadow-lg shadow-emerald-500/20"
@@ -12466,10 +12473,10 @@ export default function App() {
                       CLOSE
                     </button>
                     <button 
-                      onClick={() => startCollectAll()}
+                      onClick={() => openCollectAllModal('all')}
                       className="flex-1 py-4 bg-emerald-500 text-white rounded-2xl font-black hover:bg-emerald-600 transition-all shadow-lg shadow-emerald-500/20"
                     >
-                      RESUME
+                      TRY AGAIN
                     </button>
                   </div>
                 </div>

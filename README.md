@@ -29,6 +29,7 @@ XRPL payments to the fee wallet are refused because no signing seed is stored in
 ## Shared data and payouts
 - `cloud/` is the Cloudflare Worker `airminer-api` (claim records and the online list, D1 database `airminer`). It holds no keys. `npm run test:cloud` checks it.
 - Collecting rewards needs the Node server (`npm run build && npm start`) with `XRPL_PAYOUT_SEED` and/or `LUMA_PAYOUT_SEED` set as secrets on that server. Use a dedicated, funded payout wallet, never an issuer wallet, and never commit a seed.
+- All assets are paid in one signed batch (consecutive sequences, confirmed together).
 - Server payout limits: 100 Mbps per miner, 7 days of unclaimed time, no cooldown and no fees (daily payout caps still apply). On XRPL only wallets that paid for a miner are paid.
 
 ## Payouts on Cloudflare (XRPL and LUMA)

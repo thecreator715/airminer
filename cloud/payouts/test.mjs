@@ -16,7 +16,7 @@ ledger.on('connection', (ws) => ws.on('message', (m) => {
   let result = {};
   if (q.command === 'server_info') result = { info: { build_version: '2.5.0', validated_ledger: { base_fee_xrp: 0.00001, reserve_base_xrp: 1, reserve_inc_xrp: 0.2, seq: 100 }, load_factor: 1, network_id: 0 } };
   if (q.command === 'account_info') result = { account_data: { Balance: '50000000', Sequence: 5 }, ledger_current_index: 100 };
-  if (q.command === 'account_lines') result = { lines: [] };
+  if (q.command === 'account_lines') result = { lines: [{ currency: 'AIR', account: 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M', balance: '1000000' }] };
   if (q.command === 'ledger') result = { ledger_index: 100 };
   if (q.command === 'ledger_current') result = { ledger_current_index: 100 };
   if (q.command === 'account_tx') result = { transactions: [{ meta: { TransactionResult: 'tesSUCCESS', delivered_amount: '20000000' }, tx_json: { TransactionType: 'Payment', Account: q.account, Destination: FEE, Memos: [{ Memo: { MemoType: convertStringToHex('AIRMINER_PURCHASE') } }], date: Math.floor(Date.now() / 1000) - 946684800 - 3 * 86400 } }] };
@@ -41,20 +41,26 @@ dev.stderr.on('data', (d) => (log += d));
 const base = 'http://127.0.0.1:8992/api';
 const collect = async (wallet, amount, extra = {}) => {
   const ts = Date.now();
-  const signature = sign(convertStringToHex(`airminer-collect|XRPL|${wallet.address}|XRP|${amount}|${ts}`), wallet.privateKey);
-  const r = await fetch(`${base}/xrpl/collect`, { method: 'POST', body: JSON.stringify({ address: wallet.address, asset: 'XRP', amount, ts, publicKey: wallet.publicKey, signature, ...extra }) });
-  return [r.status, await r.json()];
+  const items = [{ asset: 'XRP', amount }, ...(extra.air ? [{ asset: 'AIR', amount: extra.air }] : [])];
+  const signature = sign(convertStringToHex(`airminer-collect|XRPL|${wallet.address}|${items.map((i) => `${i.asset}=${i.amount}`).join(',')}|${ts}`), wallet.privateKey);
+  const r = await fetch(`${base}/xrpl/collect`, { method: 'POST', body: JSON.stringify({ address: wallet.address, items, ts, publicKey: wallet.publicKey, signature, ...extra }) });
+  const out = await r.json();
+  return [r.status, { ...out, ...out.results?.find((x) => x.asset === 'XRP') }];
 };
 try {
   for (let i = 0; i < 60; i++) { try { await fetch(base); break; } catch { await new Promise((r) => setTimeout(r, 500)); } }
   assert.deepEqual(await (await fetch(`${base}/xrpl/status`)).json(), { ready: true, stableReady: false, address: payer.address });
   assert.equal((await (await fetch(`${base}/luma/status`)).json()).ready, false);
   assert.equal((await collect(user, 0.001, { address: other.address }))[0], 403, 'someone else cannot collect');
-  const [code, body] = await collect(user, 0.01);
+  const [code, body] = await collect(user, 0.01, { air: 5 });
   assert.equal(code, 200, JSON.stringify(body));
   assert.equal(body.paid, 0.01);
-  assert.equal(submitted.all.at(-1).Destination, user.address);
-  assert.equal(submitted.all.at(-1).Amount, '10000');
+  const [xrp, air] = submitted.all.slice(-2);
+  assert.equal(xrp.Destination, user.address);
+  assert.equal(xrp.Amount, '10000');
+  assert.equal(air.Amount.value, '5');
+  assert.equal(air.Sequence, xrp.Sequence + 1, 'batch uses consecutive sequences');
+  assert.equal(body.results.filter((r) => r.paid).length, 2);
   assert.equal((await collect(other, 5))[1].paid, 0.01, 'daily cap trims the payment');
   const again = await collect(stuck, 0.01);
   assert.match(again[1].error, /limit is reached/, 'lost payment is settled, then the normal rules apply: ' + JSON.stringify(again));

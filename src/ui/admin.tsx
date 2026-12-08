@@ -3,6 +3,7 @@ import { NetworkId, displayAddress, wireAddress } from '../chain/config';
 import { API } from '../chain/claims';
 import { NETS, loadPortfolio, Portfolio } from '../chain/portfolio';
 import './portfolio.css';
+import { faceIdAvailable, faceIdSetUp, createPasskey, usePasskey } from './passkey';
 
 type Wallet_ = { network: NetworkId; address: string; xrpBalance: string; airBalance: string; platformMiners: number; oracleMiners: number; activeMiners: number; mbps: number; gpu: boolean; lastCollect: number; firstSeen: number; lastSeen: number };
 type Grant = { network: NetworkId; address: string; miners: number; boost: number; turboUntil: number; blocked: boolean };
@@ -29,6 +30,11 @@ function sales(p?: Portfolio) {
 
 export function AdminPage() {
   const [password, setPassword] = useState('');
+  const [show, setShow] = useState(false);
+  const [session, setSession] = useState('');
+  const [faceId, setFaceId] = useState(false);
+  const [saved, setSaved] = useState(faceIdSetUp);
+  useEffect(() => { faceIdAvailable().then(setFaceId); }, []);
   const [data, setData] = useState<Overview | null>(null);
   const [books, setBooks] = useState<Partial<Record<NetworkId, Portfolio>>>({});
   const [error, setError] = useState('');
@@ -36,21 +42,37 @@ export function AdminPage() {
   const [query, setQuery] = useState('');
   const [form, setForm] = useState({ network: 'XRPL' as NetworkId, address: '', miners: 0, boost: 0, turboHours: 0, blocked: false });
 
-  const call = async (path: string, body: object = {}) => {
-    const r = await fetch(`${API}/api/admin/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, password }), signal: AbortSignal.timeout(15000) });
+  const call = async (path: string, body: object = {}, token = session) => {
+    const r = await fetch(`${API}/api/admin/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(token ? { ...body, session: token } : { ...body, password }), signal: AbortSignal.timeout(15000) });
     const out = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(out.error || `Server answered ${r.status}`);
     return out;
   };
-  const refresh = () => call('overview').then(d => { setData(d); setError(''); }).catch(e => setError(e.message));
+  const refresh = (token = session) => call('overview', {}, token).then(d => { setData(d); setError(''); }).catch(e => setError(e.message));
+  const unlock = async () => {
+    setError('');
+    try {
+      const token = await usePasskey(call);
+      setSession(token);
+      await refresh(token);
+    } catch (e: any) { setError(e.name === 'NotAllowedError' ? 'Face ID was cancelled.' : e.message); }
+  };
+  const setUp = async () => {
+    try {
+      await createPasskey(call);
+      setSaved(true);
+      setNote('Face ID is set up on this device.');
+      setError('');
+    } catch (e: any) { setError(e.name === 'NotAllowedError' ? 'Face ID setup was cancelled.' : e.message); }
+  };
 
   const signedIn = !!data;
   useEffect(() => {
     if (!signedIn) return;
     for (const n of ['XRPL', 'LUMA'] as NetworkId[]) loadPortfolio(n, NETS[n].app[0]).then(p => setBooks(b => ({ ...b, [n]: p }))).catch(() => {});
-    const timer = setInterval(() => { if (!document.hidden) refresh(); }, 30000);
+    const timer = setInterval(() => { if (!document.hidden) refresh(session); }, 30000);
     return () => clearInterval(timer);
-  }, [signedIn]);
+  }, [signedIn, session]);
 
   const bought = useMemo(() => ({ XRPL: sales(books.XRPL), LUMA: sales(books.LUMA) }), [books]);
   const everyone = useMemo(() => {
@@ -67,8 +89,9 @@ export function AdminPage() {
     return shell(
       <form className="pf-card" onSubmit={(e: FormEvent) => { e.preventDefault(); refresh(); }} style={{ maxWidth: 380, margin: '15vh auto', width: '100%' }}>
         <h4>AIRMINER admin</h4>
-        <div className="pf-bar"><input type="password" autoComplete="current-password" placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} style={input} /></div>
-        <div className="pf-bar"><button type="submit" disabled={!password}>Sign in</button></div>
+        <div className="pf-bar"><input type={show ? 'text' : 'password'} autoCapitalize="none" autoCorrect="off" autoComplete="current-password" placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} style={input} /><button type="button" onClick={() => setShow(!show)}>{show ? 'Hide' : 'Show'}</button></div>
+        <div className="pf-bar"><button type="submit" disabled={!password}>Sign in</button>{faceId && saved && <button type="button" onClick={unlock}>Unlock with Face ID</button>}</div>
+        <p>The password is case-sensitive.{faceId && !saved ? ' Sign in once, then set up Face ID.' : ''}</p>
         {error && <p className="neg">{error}</p>}
       </form>,
     );
@@ -98,7 +121,8 @@ export function AdminPage() {
   const rows = everyone.filter(w => !query || `${w.address} ${displayAddress(w.address)} ${w.network}`.toLowerCase().includes(query.toLowerCase()));
 
   return shell(<>
-    <div className="pf-bar"><h4 style={{ flex: 1, color: '#fff', fontWeight: 900, fontSize: 22 }}>AIRMINER admin</h4><button onClick={refresh}>Refresh</button><button onClick={() => { setData(null); setPassword(''); }}>Sign out</button></div>
+    <div className="pf-bar"><h4 style={{ flex: 1, color: '#fff', fontWeight: 900, fontSize: 22 }}>AIRMINER admin</h4><button onClick={() => refresh()}>Refresh</button>{faceId && <button onClick={setUp}>{saved ? 'Redo Face ID' : 'Set up Face ID'}</button>}<button onClick={() => { setData(null); setPassword(''); setSession(''); }}>Sign out</button></div>
+    {note.startsWith('Face ID') && <p className="pos">{note}</p>}
     {error && <div className="pf-warn">{error}</div>}
     <div className="pf-grid">
       {tile('Wallets', everyone.length)}
