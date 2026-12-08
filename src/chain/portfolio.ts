@@ -18,9 +18,12 @@ export type Kind = 'reward' | 'deposit' | 'withdrawal' | 'purchase' | 'activatio
 export interface Move { asset: string; value: number }
 export interface Entry { hash: string; at: number; kind: Kind; type: string; moves: Move[]; networkFee: number; counterparty?: string }
 export type Totals = Record<string, number>;
+export interface Balance { asset: string; value: number; code?: string; issuer?: string }
 export interface Portfolio {
   net: NetworkId; funded: boolean; truncated: boolean; entries: Entry[];
-  balances: { asset: string; value: number }[]; reserve: number;
+  /** Where the next older page of history starts. */
+  marker?: unknown; historyError?: string;
+  balances: Balance[]; reserve: number;
   /** What one unit is worth in the native coin right now. Missing means no market price. */
   prices: Totals; at: number;
 }
@@ -147,67 +150,110 @@ export function toCsv(p: Portfolio) {
   return rows.map(r => r.map(cell).join(',')).join('\n');
 }
 
-async function connect(nodes: string[]) {
-  let last: any;
-  for (const url of nodes) {
-    const c = new Client(url, { connectionTimeout: 7000 });
-    try { await c.connect(); return c; } catch (e) { last = e; }
-  }
-  throw last;
+/** Dial every server at once and keep the first that answers; a dead one costs nothing. */
+function connect(nodes: string[]): Promise<Client> {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    let failed = 0;
+    for (const url of nodes) {
+      const c = new Client(url, { connectionTimeout: 7000 });
+      c.connect().then(
+        () => { if (done) c.disconnect().catch(() => {}); else { done = true; resolve(c); } },
+        e => { if (++failed === nodes.length) reject(e); },
+      );
+    }
+  });
 }
 
-export async function loadPortfolio(net: NetworkId, address: string): Promise<Portfolio> {
-  const cfg = NETS[net];
-  // Public servers ration reads; start somewhere different each time and move on when one says no.
-  let nodes = [...cfg.nodes];
+const limited = (e: any) => ['tooBusy', 'slowDown'].includes(e?.data?.error) || /rate.?limit|quota/i.test(`${e?.message} ${e?.data?.error_message}`);
+
+/** Runs reads on one connection. Public servers ration reads, so move to another when one says no. */
+async function session<T>(net: NetworkId, work: (ask: (req: any) => Promise<any>) => Promise<T>): Promise<T> {
+  let nodes = [...NETS[net].nodes];
   let c = await connect(nodes);
+  let moving: Promise<void> | null = null;
+  const move = (from: Client) => {
+    if (c !== from || nodes.length < 2) return moving || Promise.resolve();
+    return moving ||= (async () => {
+      const refused = from.url;
+      nodes = [...nodes.filter(u => u !== refused), refused];
+      c = await connect(nodes.slice(0, -1));
+      from.disconnect().catch(() => {});
+    })().finally(() => { moving = null; });
+  };
   const ask = async (req: any): Promise<any> => {
     for (let attempt = 0; ; attempt++) {
-      try { return (await c.request(req) as any).result; } catch (e: any) {
-        const limited = ['tooBusy', 'slowDown'].includes(e?.data?.error) || /rate.?limit|quota/i.test(`${e?.message} ${e?.data?.error_message}`);
-        if (attempt >= 3 || !limited) throw e;
-        if (nodes.length > 1) {
-          nodes = [...nodes.slice(1), nodes[0]];
-          c.disconnect().catch(() => {});
-          c = await connect(nodes);
-        }
-        await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
+      if (moving) await moving;
+      const used = c;
+      try { return (await used.request(req) as any).result; } catch (e: any) {
+        if (attempt >= 3 || !(limited(e) || used !== c)) throw e;
+        await move(used);
+        await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
       }
     }
   };
-  const out: Portfolio = { net, funded: true, truncated: false, entries: [], balances: [], reserve: 0, prices: { [cfg.native]: 1 }, at: Date.now() };
-  try {
-    let info: any;
-    try { info = await ask({ command: 'account_info', account: address, ledger_index: 'validated' }); }
-    catch (e: any) { if (e?.data?.error === 'actNotFound') return { ...out, funded: false }; throw e; }
-    out.reserve = 1 + 0.2 * (info.account_data.OwnerCount || 0);
-    out.balances.push({ asset: cfg.native, value: Number(dropsToXrp(info.account_data.Balance)) });
-    let marker: unknown;
-    do {
-      const r = await ask({ command: 'account_lines', account: address, ledger_index: 'validated', limit: 400, marker });
-      for (const l of r.lines) out.balances.push({ asset: assetName(net, l.currency, l.account), value: Number(l.balance) });
-      marker = r.marker;
-    } while (marker);
-    for (let page = 0; page < 10; page++) {
-      // A very busy wallet shows its newest history rather than nothing.
-      const r = await ask({ command: 'account_tx', account: address, limit: 200, marker }).catch((e: any) => { if (page) return null; throw e; });
-      if (!r) break;
-      for (const row of r.transactions || []) {
-        const e = classify(net, address, row);
-        if (e) out.entries.push(e);
+  try { return await work(ask); } finally { c.disconnect().catch(() => {}); }
+}
+
+async function page(net: NetworkId, address: string, ask: (req: any) => Promise<any>, limit: number, marker?: unknown) {
+  const r = await ask({ command: 'account_tx', account: address, limit, marker });
+  const entries = (r.transactions || []).map((row: any) => classify(net, address, row)).filter(Boolean) as Entry[];
+  return { entries, marker: r.marker as unknown };
+}
+
+/** The next older transactions, starting where an earlier read stopped. */
+export const loadHistory = (net: NetworkId, address: string, marker: unknown, limit = 25) =>
+  session(net, ask => page(net, address, ask, limit, marker));
+
+/** Balances, prices and history, read side by side. `pages` of `limit` transactions, newest first. */
+export async function loadPortfolio(net: NetworkId, address: string, { limit = 200, pages = 10 } = {}): Promise<Portfolio> {
+  const cfg = NETS[net];
+  return session(net, async ask => {
+    const out: Portfolio = { net, funded: true, truncated: false, entries: [], balances: [], reserve: 0, prices: { [cfg.native]: 1 }, at: Date.now() };
+    const lines = async () => {
+      const all: any[] = [];
+      let marker: unknown;
+      do {
+        const r = await ask({ command: 'account_lines', account: address, ledger_index: 'validated', limit: 400, marker });
+        all.push(...r.lines);
+        marker = r.marker;
+      } while (marker);
+      return all;
+    };
+    const history = async () => {
+      let marker: unknown;
+      for (let n = 0; n < pages; n++) {
+        // A very busy wallet shows its newest history rather than nothing.
+        try {
+          const r = await page(net, address, ask, limit, marker);
+          out.entries.push(...r.entries);
+          marker = r.marker;
+        } catch (e: any) {
+          if (!n) out.historyError = e?.message || 'History could not be read';
+          break;
+        }
+        if (!marker) break;
       }
-      marker = r.marker;
-      if (!marker) break;
-    }
-    out.truncated = !!marker;
-    out.entries.sort((a, b) => b.at - a.at);
-    for (const t of cfg.priced) {
+      out.marker = marker;
+    };
+    const prices = Promise.all(cfg.priced.map(async t => {
       const r = await ask({ command: 'amm_info', asset: { currency: 'XRP' }, asset2: { currency: t.currency, issuer: t.issuer } }).catch(() => null);
       const price = r?.amm ? Number(dropsToXrp(r.amm.amount)) / Number(r.amm.amount2?.value) : NaN;
       if (price > 0 && Number.isFinite(price)) out.prices[t.asset] = price;
+    }));
+    let info: any;
+    try { info = await ask({ command: 'account_info', account: address, ledger_index: 'validated' }); }
+    catch (e: any) { await prices; if (e?.data?.error === 'actNotFound') return { ...out, funded: false }; throw e; }
+    const [held, ledger] = await Promise.all([lines(), ask({ command: 'server_info' }).catch(() => null), history(), prices]);
+    const fees = ledger?.info?.validated_ledger;
+    out.reserve = (fees?.reserve_base_xrp ?? 1) + (fees?.reserve_inc_xrp ?? 0.2) * (info.account_data.OwnerCount || 0);
+    out.balances.push({ asset: cfg.native, value: Number(dropsToXrp(info.account_data.Balance)) });
+    for (const l of held) {
+      out.balances.push({ asset: assetName(net, l.currency, l.account), value: Number(l.balance), issuer: l.account,
+        code: l.currency.length === 40 && l.currency.startsWith('03') ? 'LP token' : code(l.currency) });
     }
+    out.truncated = !!out.marker;
+    out.entries.sort((a, b) => b.at - a.at);
     return out;
-  } finally {
-    c.disconnect().catch(() => {});
-  }
+  });
 }

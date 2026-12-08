@@ -17,7 +17,7 @@ export function GpuPage({ address, seed, activeMiners }: { address?: string; see
   useEffect(() => {
     let alive = true;
     setBuys(null);
-    if (address) loadPortfolio(CHAIN.id, address)
+    if (address) loadPortfolio(CHAIN.id, address, { pages: 1 })
       .then(p => alive && setBuys(p.entries.filter(e => e.kind === 'mint' || (e.kind === 'purchase' && e.moves.some(m => -m.value >= GPU_PRICE)))))
       .catch(() => {});
     return () => { alive = false; };

@@ -47,3 +47,26 @@
   .pf-cards td:first-child { font-weight: 900; }
   .pf-cards td:last-child button { flex: 1; }
 }
+
+/* Wallet overview and token list */
+.pf-chain strong{font-size:38px;letter-spacing:-.035em;line-height:1.1}
+.pf-chain strong i{font-style:normal;font-size:14px;margin-left:8px;color:var(--c)}
+.pf-chain>span{display:block}
+.pf-chain .pf-split{height:7px;margin-top:12px;border-radius:99px;background:rgba(148,163,184,.14);overflow:hidden}
+.pf-split i{display:block;height:100%;background:var(--c);box-shadow:0 0 12px var(--c)}
+.dk .pf-chain strong{color:#fff}
+.pf-tokens{display:flex;flex-direction:column;gap:8px}
+.pf-tokens.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr))}
+.pf-token{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:18px;background:rgba(148,163,184,.055);border:1px solid rgba(148,163,184,.12);min-width:0;transition:border-color .2s,transform .2s}
+.pf-token:hover{border-color:var(--a);transform:translateY(-1px)}
+.pf-token>i{flex:none;width:42px;height:42px;border-radius:14px;display:grid;place-items:center;font-style:normal;font-weight:900;font-size:13px;color:#fff}
+.pf-token>span{min-width:0;flex:1}
+.pf-token>span b{display:block;font-size:15px;font-weight:900;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pf-token>span small{text-transform:none;letter-spacing:0;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pf-token .amount{text-align:right;font-variant-numeric:tabular-nums}
+.pf-tokens.grid .pf-token{flex-direction:column;align-items:flex-start;gap:10px;padding:16px}
+.pf-tokens.grid .pf-token>span{width:100%;flex:none}
+.pf-tokens.grid .amount{text-align:left}
+.dk.dk .dk-panel.pf{gap:14px}
+.pf-filters button{padding:8px 13px;border-radius:11px;font-size:11px;font-weight:900;color:#94a3b8;background:#10131f;border:1px solid rgba(148,163,184,.2)}
+.pf-filters button.on{color:#fff}
