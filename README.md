@@ -37,7 +37,7 @@ Code: `cloud/payouts/` (rules shared with the Node server in `server/payoutCore.
 1. Cloudflare dashboard > Workers & Pages > `airminer-payouts` > Settings > Builds > connect this repository, branch `main`.
    Deploy command: `npx wrangler deploy -c cloud/payouts/wrangler.jsonc`
 2. Same Worker > Settings > Variables and Secrets > add secrets `XRPL_PAYOUT_SEED` and `LUMA_PAYOUT_SEED`.
-   Never commit a seed. XRPL currently pays from the AIR issuer, which is also the XRPL fee wallet.
+   Never commit a seed. On XRPL the fee and payout wallet is rKxBBMmY969Ph1y63ddVfYyN7xmxwDfVq6.
 3. Fund each wallet with its native coin, add trust lines (RLUSD and AIR on XRPL, USD on LUMA) and fund those coins.
 4. Check `/api/xrpl/status` and `/api/luma/status` for `"ready": true`.
 

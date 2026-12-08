@@ -7,9 +7,9 @@ import { Client, Wallet, xrpToDrops, dropsToXrp, convertStringToHex, isValidClas
 import { verify, deriveAddress } from "ripple-keypairs";
 
 export const GENESIS = "rrsJ6WLyS4rUYJPfiT6gEnH8VbBz37VbMC";
-export const XRPL_FEE_WALLET = "rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M";
-/** Fee wallet before the switch; what was paid to it still counts. */
-export const XRPL_OLD_FEE_WALLET = "rKxBBMmY969Ph1y63ddVfYyN7xmxwDfVq6";
+export const XRPL_FEE_WALLET = "rKxBBMmY969Ph1y63ddVfYyN7xmxwDfVq6";
+/** Used briefly as the fee wallet; it is the AIR issuer, so only tagged purchases to it count. */
+export const XRPL_OLD_FEE_WALLET = "rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M";
 const AIR_ISSUER = "rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M";
 const RLUSD_ISSUER = "rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De";
 const RLUSD = "524C555344000000000000000000000000000000";
@@ -56,8 +56,7 @@ export function xrplEntitlement(txs: any[], address: string) {
   for (const row of txs) {
     const tx = txOf(row);
     if (!tx || !ok(row) || tx.TransactionType !== "Payment" || tx.Account !== address) continue;
-    // The current fee wallet is also the AIR issuer, so only tagged purchases to it count.
-    if (!(tx.Destination === XRPL_OLD_FEE_WALLET || (tx.Destination === XRPL_FEE_WALLET && hasMemo(tx, PURCHASE_MEMO)))) continue;
+    if (!(tx.Destination === XRPL_FEE_WALLET || (tx.Destination === XRPL_OLD_FEE_WALLET && hasMemo(tx, PURCHASE_MEMO)))) continue;
     if (hasMemo(tx, "AIRMINER_USD_ACTIVATE") || hasMemo(tx, "COLLECTION_FEE")) continue;
     if (typeof delivered(row) !== "string") continue;
     const n = Math.floor(Number(dropsToXrp(delivered(row))) / MINER_PRICE);
@@ -97,7 +96,7 @@ export function chains(env: Record<string, any>): Record<"luma" | "xrpl", Chain>
       native: "LUMA", stable: "USD", stableAmount: { currency: "USD", issuer: GENESIS }, entitlement,
     },
     xrpl: {
-      id: "xrpl", network: "XRPL", seedVar: "XRPL_PAYOUT_SEED", feeWallets: [XRPL_FEE_WALLET, XRPL_OLD_FEE_WALLET], blocked: [RLUSD_ISSUER],
+      id: "xrpl", network: "XRPL", seedVar: "XRPL_PAYOUT_SEED", feeWallets: [XRPL_FEE_WALLET, XRPL_OLD_FEE_WALLET], blocked: [RLUSD_ISSUER, AIR_ISSUER],
       nodes: env.XRPL_NODES?.split(",") ?? ["wss://xrplcluster.com", "wss://s1.ripple.com", "wss://s2.ripple.com"],
       native: "XRP", stable: "RLUSD", stableAmount: { currency: RLUSD, issuer: RLUSD_ISSUER }, extra: "AIR",
       entitlement: xrplEntitlement,
@@ -167,8 +166,7 @@ async function settle(c: Client, store: Store, key: string, asset: string, recor
 const payerOf = (chain: Chain, seed?: string) => {
   try {
     const w = seed ? Wallet.fromSeed(seed.trim()) : null;
-    // A stable-coin issuer would mint new money when paying. (The XRPL payer is the AIR issuer by choice;
-    // AIR it sends is newly issued, limited by CAP_AIR.)
+    // An issuer would create new tokens when paying, so issuers may not pay out.
     return w && !chain.blocked.includes(w.address) ? w : null;
   } catch { return null; }
 };
@@ -237,6 +235,18 @@ export async function collect(chain: Chain, env: Record<string, any>, store: Sto
     const left = cap > 0 ? cap - (await store.spent(chain.id, asset, now - 86400000)) : Infinity;
     const pay = Math.floor(Math.min(requested, max, left) * 1e6) / 1e6;
     if (pay < 0.000001) return [400, { error: left < 0.000001 ? `Today's ${asset} payout limit is reached. Try again tomorrow.` : "Nothing to collect yet." }];
+
+    // Check what the payout wallet really holds before signing.
+    let holds = 0;
+    if (asset === chain.native) {
+      const info: any = await c.request({ command: "account_info", account: payer.address } as any);
+      holds = Number(dropsToXrp(info.result.account_data.Balance)) - 1 - 0.2 * (info.result.account_data.OwnerCount || 0) - 0.001;
+    } else {
+      const line = asset === chain.stable ? chain.stableAmount : { currency: "AIR", issuer: AIR_ISSUER };
+      const r: any = await c.request({ command: "account_lines", account: payer.address, peer: line.issuer } as any);
+      holds = Number(r.result.lines.find((l: any) => l.currency === line.currency)?.balance || 0);
+    }
+    if (holds < pay) return [503, { error: `The payout wallet is low on ${asset}. Your rewards are kept.` }];
 
     const tx = await c.autofill({
       TransactionType: "Payment",

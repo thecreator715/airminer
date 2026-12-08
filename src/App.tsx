@@ -84,6 +84,7 @@ import { recordEarnings } from './chain/earnings';
 import { gpuMbps } from './chain/gpu';
 import { GpuMiner } from './ui/gpuCard';
 import { NodeHero } from './ui/nodeHero';
+import { PayoutBalances } from './ui/payoutBalances';
 import { WalletData, MiningStats, MinerData, Page, ActivityLog, AirBoostState, MasterNodeData, GlobalParticipant } from './types';
 
 const FEE_WALLET_ADDRESS = CHAIN.feeWallet;
@@ -8135,6 +8136,7 @@ export default function App() {
             </motion.div>
           )}
 
+          {currentPage === 'estimates' && <div className="mb-6"><PayoutBalances /></div>}
           {currentPage === 'estimates' && (
             <motion.div
               key="estimates"

@@ -27,9 +27,9 @@ export const CHAIN = {
   native: IS_LUMA ? 'LUMA' : 'XRP',
   stable: IS_LUMA ? 'USD' : 'RLUSD',
   nodes: IS_LUMA ? LUMA_NODES : XRPL_NODES,
-  feeWallet: IS_LUMA ? LUMA_GENESIS : 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M',
+  feeWallet: IS_LUMA ? LUMA_GENESIS : 'rKxBBMmY969Ph1y63ddVfYyN7xmxwDfVq6',
   /** Fee wallets that earlier payments went to; they still count. */
-  oldFeeWallets: (IS_LUMA ? [] : ['rKxBBMmY969Ph1y63ddVfYyN7xmxwDfVq6']) as string[],
+  oldFeeWallets: (IS_LUMA ? [] : ['rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M']) as string[],
   stableIssuer: IS_LUMA ? LUMA_GENESIS : 'rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De',
   stableCurrency: IS_LUMA ? 'USD' : '524C555344000000000000000000000000000000',
 };

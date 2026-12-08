@@ -8,7 +8,7 @@ import { sign } from 'ripple-keypairs';
 
 const wrangler = process.env.WRANGLER || 'npx wrangler';
 const payer = Wallet.generate(), user = Wallet.generate(), other = Wallet.generate();
-const FEE = 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M';
+const FEE = 'rKxBBMmY969Ph1y63ddVfYyN7xmxwDfVq6';
 const submitted = {};
 const ledger = new WebSocketServer({ port: 8991 });
 ledger.on('connection', (ws) => ws.on('message', (m) => {
