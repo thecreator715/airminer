@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
 import { ACTIVATION_EVENT, ACTIVATION_FEE, activateUsd, checkActivation, isUsdActive } from '../chain/activation';
-import { CHAIN, IS_LUMA } from '../chain/config';
-
-// XRPL has no fee wallet signer in this code, and a static host has no LUMA payout server.
-const UNAVAILABLE = !IS_LUMA || import.meta.env.VITE_STATIC === '1';
+import { CHAIN } from '../chain/config';
+import { payoutsReady } from '../chain/payout';
 
 export function UsdActivation({ address, seed }: { address?: string; seed?: string }) {
   const [active, setActive] = useState(() => isUsdActive(address));
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [ready, setReady] = useState(false);
+  useEffect(() => { payoutsReady().then(setReady); }, []);
+  const UNAVAILABLE = !ready;
 
   useEffect(() => {
     setActive(isUsdActive(address)); setArmed(false); setError('');

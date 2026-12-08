@@ -5,32 +5,28 @@ import { createServer } from "http";
 import { Server } from "socket.io";
 import fs from "fs";
 import "dotenv/config";
+import { verify, deriveAddress } from "ripple-keypairs";
 import { mountLuma } from "./server/luma";
 
 const CLAIMS_FILE = path.join(process.cwd(), "claims.json");
 
-function getClaims() {
-  try {
-    if (fs.existsSync(CLAIMS_FILE)) {
-      return JSON.parse(fs.readFileSync(CLAIMS_FILE, "utf8"));
-    }
-  } catch (err) {
-    console.error("Error reading claims file:", err);
-  }
-  return {};
+// A corrupt file must raise, never read as empty: the next save would erase every claim.
+function getClaims(): Record<string, any> {
+  if (!fs.existsSync(CLAIMS_FILE)) return {};
+  return JSON.parse(fs.readFileSync(CLAIMS_FILE, "utf8"));
 }
 
 function saveClaims(claims: any) {
-  try {
-    fs.writeFileSync(CLAIMS_FILE, JSON.stringify(claims, null, 2), "utf8");
-  } catch (err) {
-    console.error("Error writing claims file:", err);
-  }
+  fs.writeFileSync(CLAIMS_FILE + ".tmp", JSON.stringify(claims, null, 2), "utf8");
+  fs.renameSync(CLAIMS_FILE + ".tmp", CLAIMS_FILE);
 }
+
+const ADDRESS = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
+const claimKey = (network: unknown, address: string) => (network === "LUMA" ? "luma:" : "") + address.toLowerCase();
 
 async function startServer() {
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: "4kb" }));
 
   const server = createServer(app);
   const io = new Server(server, {
@@ -46,11 +42,17 @@ async function startServer() {
     // Send current users to newly connected client
     socket.emit("global_users_update", Array.from(activeUsers.values()));
 
-    socket.on("register_user", (userData) => {
-      // userData includes: address, xrpBalance, airBalance, platformMiners, oracleMiners, airNodes
+    socket.on("register_user", (u) => {
+      if (!u || typeof u !== "object" || !ADDRESS.test(u.address)) return;
+      const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
       activeUsers.set(socket.id, {
         socketId: socket.id,
-        ...userData,
+        address: u.address,
+        xrpBalance: String(num(u.xrpBalance)),
+        airBalance: String(num(u.airBalance)),
+        platformMiners: num(u.platformMiners),
+        oracleMiners: num(u.oracleMiners),
+        masterNodes: num(u.masterNodes),
         lastActive: Date.now()
       });
       io.emit("global_users_update", Array.from(activeUsers.values()));
@@ -69,41 +71,41 @@ async function startServer() {
   });
 
   app.get("/api/claims/:address", (req, res) => {
-    const address = (req.query.network === "LUMA" ? "luma:" : "") + req.params.address.toLowerCase();
-    const claims = getClaims();
-    const userClaims = claims[address] || { freeMiner: false, airdrop: false };
-    res.json(userClaims);
+    try {
+      res.json({ freeMiner: false, airdrop: false, ...getClaims()[claimKey(req.query.network, req.params.address)] });
+    } catch (e) {
+      console.error("Claims unreadable:", e);
+      res.status(500).json({ error: "Claims unavailable" });
+    }
   });
 
-  app.post("/api/claims/free-miner", (req, res) => {
-    const { address, network } = req.body;
-    if (!address) {
-      return res.status(400).json({ error: "Address is required" });
-    }
-    const addr = (network === "LUMA" ? "luma:" : "") + address.toLowerCase();
-    const claims = getClaims();
-    if (!claims[addr]) {
-      claims[addr] = { freeMiner: false, airdrop: false };
-    }
-    claims[addr].freeMiner = true;
-    saveClaims(claims);
-    res.json({ success: true, claims: claims[addr] });
-  });
+  for (const [type, field] of [["free-miner", "freeMiner"], ["airdrop", "airdrop"]]) {
+    app.post(`/api/claims/${type}`, (req, res) => {
+      const { address, network, ts, publicKey, signature } = req.body || {};
+      const net = network === "LUMA" ? "LUMA" : "XRPL";
+      try {
+        const message = Buffer.from(`airminer-claim|${type}|${net}|${address}|${ts}`).toString("hex");
+        if (!ADDRESS.test(address) || Math.abs(Date.now() - ts) > 600000
+          || deriveAddress(publicKey) !== address || !verify(message, signature, publicKey)) {
+          return res.status(403).json({ error: "Signature does not match this wallet" });
+        }
+      } catch {
+        return res.status(400).json({ error: "Invalid request" });
+      }
+      try {
+        const claims = getClaims();
+        const key = claimKey(net, address);
+        claims[key] = { freeMiner: false, airdrop: false, ...claims[key], [field]: true };
+        saveClaims(claims);
+        res.json({ success: true, claims: claims[key] });
+      } catch (e) {
+        console.error("Claims not saved:", e);
+        res.status(500).json({ error: "Claims unavailable" });
+      }
+    });
+  }
 
-  app.post("/api/claims/airdrop", (req, res) => {
-    const { address, network } = req.body;
-    if (!address) {
-      return res.status(400).json({ error: "Address is required" });
-    }
-    const addr = (network === "LUMA" ? "luma:" : "") + address.toLowerCase();
-    const claims = getClaims();
-    if (!claims[addr]) {
-      claims[addr] = { freeMiner: false, airdrop: false };
-    }
-    claims[addr].airdrop = true;
-    saveClaims(claims);
-    res.json({ success: true, claims: claims[addr] });
-  });
+  app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {

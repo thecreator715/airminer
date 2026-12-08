@@ -1,4 +1,7 @@
 import io from 'socket.io-client';
+import { addOwed, getOwed, mintMiner } from './chain/mint';
+import { OwedMints } from './ui/owedMints';
+import { API, getClaims, recordClaim } from './chain/claims';
 import { HASH_PER_MBPS, walletBoostPerMiner, walletBoostTotal } from './chain/speed';
 import { isUsdActive } from './chain/activation';
 import { UsdActivation } from './ui/activation';
@@ -70,19 +73,45 @@ import { motion, AnimatePresence } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { cn } from './lib/utils';
-import { CHAIN, IS_LUMA, nodeUrl, storageKey, wireAddress, displayAddress } from './chain/config';
+import { CHAIN, IS_LUMA, nodeUrl, storageKey, wireAddress, displayAddress, pickNode, rotateNode } from './chain/config';
 import { ChainClient } from './chain/client';
 import { TopBar, Hero, XrplOnly, LumaImport, useChainLabels, useCardSpotlight } from './ui/shell';
-import { lumaCollect } from './chain/payout';
+import { serverCollect } from './chain/payout';
+import { internetMbps } from './chain/netspeed';
+import { SpeedCard } from './ui/speedCard';
 import { WalletData, MiningStats, MinerData, Page, ActivityLog, AirBoostState, MasterNodeData, GlobalParticipant } from './types';
 
 const FEE_WALLET_ADDRESS = CHAIN.feeWallet;
 const FEE_WALLET_SEED = '';
 /** The XRPL fee wallet signs rewards on XRPL only. LUMA payouts are signed by the server. */
 const feeSigner = () => {
-  if (IS_LUMA) throw new Error('This feature is only available on XRPL.');
-  if (!FEE_WALLET_SEED) throw new Error('Fee wallet signing is not available in this preview.');
+  if (IS_LUMA) throw new Error('This feature is only available on XRPL. Nothing was sent.');
+  if (!FEE_WALLET_SEED) throw new Error('This needs the AIRMINER fee wallet to sign, which is not available here. Nothing was sent.');
   return Wallet.fromSeed(FEE_WALLET_SEED);
+};
+const asList = (v: any): any[] => Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : [];
+const store = (key: string, value: unknown) => {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { console.warn('Could not save', key, e); }
+};
+/** Keeps unreadable saved data aside instead of letting the next save erase it. */
+const keepCorrupt = (key: string, raw: string, error: unknown) => {
+  console.error('Unreadable saved data', key, error);
+  try { localStorage.setItem(`${key}__corrupt`, raw); } catch { /* storage full */ }
+};
+/** Master node keys are also kept on their own, so a network refresh or bad list can never lose them. */
+const readNodeSeeds = (): Record<string, string> => {
+  try { return JSON.parse(localStorage.getItem(storageKey('airminer_node_seeds')) || '{}') || {}; } catch { return {}; }
+};
+const saveNodeSeeds = (nodes: { nodeAddress: string; seed?: string }[]) => {
+  const vault = readNodeSeeds();
+  const fresh = nodes.filter(n => n.seed && vault[n.nodeAddress] !== n.seed);
+  if (!fresh.length) return;
+  fresh.forEach(n => { vault[n.nodeAddress] = n.seed!; });
+  store(storageKey('airminer_node_seeds'), vault);
+};
+const withNodeSeeds = (nodes: any[]) => {
+  const vault = readNodeSeeds();
+  return nodes.map(n => (n.seed || !vault[n.nodeAddress]) ? n : { ...n, seed: vault[n.nodeAddress] });
 };
 const purchaseMemo = () => IS_LUMA ? { Memos: [{ Memo: { MemoType: convertStringToHex('AIRMINER_PURCHASE'), MemoData: convertStringToHex('MINER') } }] } : {};
 const MINER_PRICE_XRP = 10;
@@ -219,8 +248,8 @@ export default function App() {
 
   useEffect(() => {
     const fetchFeeWalletBalance = async () => {
+      const client = new ChainClient(nodeUrl());
       try {
-        const client = new ChainClient(nodeUrl());
         await client.connect();
         const response = await client.request({
           command: 'account_lines',
@@ -230,9 +259,10 @@ export default function App() {
         if (airLine) {
           setFeeWalletAirBalance(airLine.balance);
         }
-        await client.disconnect();
       } catch (e) {
         console.error('Failed to fetch fee wallet AIR balance', e);
+      } finally {
+        await client.disconnect();
       }
     };
     fetchFeeWalletBalance();
@@ -342,6 +372,8 @@ export default function App() {
   const [isPurchasingAir, setIsPurchasingAir] = useState(false);
   const [masterNodes, setMasterNodes] = useState<MasterNodeData[]>([]);
   const [globalMasterNodes, setGlobalMasterNodes] = useState<MasterNodeData[]>([]);
+  const [hydrated, setHydrated] = useState(false);
+  const nodeScanRunning = useRef(false);
   
   const masterNodesRef = useRef(masterNodes);
   const globalMasterNodesRef = useRef(globalMasterNodes);
@@ -356,8 +388,24 @@ export default function App() {
   const [globalParticipants, setGlobalParticipants] = useState<GlobalParticipant[]>([]);
   const [onlineParticipants, setOnlineParticipants] = useState<any[]>([]);
   const [socket, setSocket] = useState<any | null>(null);
+  const lastPresenceRef = useRef('');
 
   useEffect(() => {
+    if (API) {
+      let payload: any = null;
+      const beat = async () => {
+        try {
+          const r = await fetch(`${API}/api/presence`, payload
+            ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }
+            : undefined);
+          if (r.ok) setOnlineParticipants(await r.json());
+        } catch { /* offline: keep the last list */ }
+      };
+      setSocket({ emit: (_: string, data: any) => { const first = !payload; payload = data; if (first) beat(); } });
+      beat();
+      const timer = setInterval(beat, 60000);
+      return () => clearInterval(timer);
+    }
     const newSocket = io(window.location.origin);
     setSocket(newSocket);
 
@@ -374,14 +422,19 @@ export default function App() {
     if (socket && activeWalletIndex !== null) {
       const w = wallets[activeWalletIndex];
       if (w) {
-        socket.emit('register_user', {
+        const presence = {
           address: w.address,
           xrpBalance: w.balance || '0',
           airBalance: w.airBalance || '0',
           platformMiners: miners.filter(m => m.walletAddress === w.address && m.minerType === 'platform').length,
           oracleMiners: miners.filter(m => m.walletAddress === w.address && (m.minerType === 'oracle' || m.minerType === 'air-node')).length,
           masterNodes: masterNodes.filter(n => n.walletAddress === w.address).length
-        });
+        };
+        const next = JSON.stringify(presence);
+        if (next !== lastPresenceRef.current) {
+          lastPresenceRef.current = next;
+          socket.emit('register_user', presence);
+        }
       }
     }
   }, [socket, activeWalletIndex, wallets, miners, masterNodes]);
@@ -539,15 +592,15 @@ export default function App() {
     
     if (savedWallets) {
       try {
-        const parsed = JSON.parse(savedWallets);
+        const parsed = asList(JSON.parse(savedWallets));
         setWallets(parsed);
         if (parsed.length > 0) setActiveWalletIndex(0);
-      } catch (e) { console.error(e); }
+      } catch (e) { keepCorrupt(storageKey('airminer_wallets'), savedWallets, e); }
     }
     
     if (savedMiners) {
       try {
-        const parsedMiners = JSON.parse(savedMiners);
+        const parsedMiners = asList(JSON.parse(savedMiners));
         // Fix any existing oracle miners that might have a multiplier other than 1.0
         const fixedMiners = parsedMiners.map((m: MinerData) => {
           const updatedMiner = m.minerType === 'oracle' ? { ...m, multiplier: 1.0 } : { ...m };
@@ -561,27 +614,27 @@ export default function App() {
           return updatedMiner;
         });
         setMiners(fixedMiners);
-      } catch (e) { console.error(e); }
+      } catch (e) { keepCorrupt(storageKey('airminer_miners'), savedMiners, e); }
     }
 
     const savedGlobalNodes = localStorage.getItem(storageKey('airminer_global_masternodes'));
     
     if (savedMasterNodes) {
       try {
-        setMasterNodes(JSON.parse(savedMasterNodes));
-      } catch (e) { console.error(e); }
+        setMasterNodes(withNodeSeeds(asList(JSON.parse(savedMasterNodes))));
+      } catch (e) { keepCorrupt(storageKey('airminer_masternodes'), savedMasterNodes, e); }
     }
 
     if (savedGlobalNodes) {
       try {
-        setGlobalMasterNodes(JSON.parse(savedGlobalNodes));
-      } catch (e) { console.error(e); }
+        setGlobalMasterNodes(asList(JSON.parse(savedGlobalNodes)));
+      } catch (e) { keepCorrupt(storageKey('airminer_global_masternodes'), savedGlobalNodes, e); }
     }
 
     if (savedLogs) {
       try {
-        setActivityLogs(JSON.parse(savedLogs));
-      } catch (e) { console.error(e); }
+        setActivityLogs(asList(JSON.parse(savedLogs)));
+      } catch (e) { keepCorrupt(storageKey('airminer_logs'), savedLogs, e); }
     }
 
     // User provided credentials initialization
@@ -590,6 +643,7 @@ export default function App() {
     const providedNodeAddress = 'rKRFWrU1EDfDw4iBPCZSGAb4ChCaybQXCu';
     const providedNodeSeed = '';
 
+    setHydrated(true);
     if (IS_LUMA) return;
 
     setGlobalMasterNodes(prev => {
@@ -663,21 +717,21 @@ export default function App() {
 
   // Save data to localStorage
   useEffect(() => {
-    localStorage.setItem(storageKey('airminer_wallets'), JSON.stringify(wallets));
-  }, [wallets]);
+    if (hydrated) store(storageKey('airminer_wallets'), wallets);
+  }, [wallets, hydrated]);
 
   useEffect(() => {
-    localStorage.setItem(storageKey('airminer_miners'), JSON.stringify(miners));
-  }, [miners]);
+    if (hydrated) store(storageKey('airminer_miners'), miners);
+  }, [miners, hydrated]);
 
   useEffect(() => {
-    localStorage.setItem(storageKey('airminer_masternodes'), JSON.stringify(masterNodes));
-    localStorage.setItem(storageKey('airminer_global_masternodes'), JSON.stringify(globalMasterNodes));
-  }, [masterNodes, globalMasterNodes]);
+    if (hydrated) { saveNodeSeeds(masterNodes); store(storageKey('airminer_masternodes'), masterNodes); }
+    if (hydrated) store(storageKey('airminer_global_masternodes'), globalMasterNodes);
+  }, [masterNodes, globalMasterNodes, hydrated]);
 
   useEffect(() => {
-    localStorage.setItem(storageKey('airminer_logs'), JSON.stringify(activityLogs));
-  }, [activityLogs]);
+    if (hydrated) store(storageKey('airminer_logs'), activityLogs);
+  }, [activityLogs, hydrated]);
 
   // Sync connectedNodeId when switching wallets
   useEffect(() => {
@@ -921,10 +975,13 @@ export default function App() {
     const client = new ChainClient(nodeUrl());
     try {
       await client.connect();
+      feeSigner(); // throws before anything is paid
       const creatorWallet = Wallet.fromSeed(wallet.seed);
       
       // 1. Generate new wallet for the node
       const nodeWallet = Wallet.generate();
+      // Save its key before any money moves, so a failure later cannot strand the funds.
+      saveNodeSeeds([{ nodeAddress: nodeWallet.address, seed: nodeWallet.seed! }]);
       setTxModal({ isOpen: true, status: 'processing', message: `Step 1/5: Transferring 100 XRP Deployment Fee...` });
 
       // 1.5 Send 100 XRP to Fee Wallet
@@ -1068,7 +1125,7 @@ export default function App() {
         streamingWallets: []
       };
 
-      setMasterNodes(prev => [...prev, newNode]);
+      setMasterNodes(prev => [...prev.filter(n => n.nodeAddress !== newNode.nodeAddress), newNode]);
       setGlobalMasterNodes(prev => {
         if (!prev.some(n => n.nodeAddress === newNode.nodeAddress)) {
           return [...prev, { ...newNode, seed: '' }];
@@ -1118,15 +1175,20 @@ export default function App() {
 
   const [isFetchingGlobalNodes, setIsFetchingGlobalNodes] = useState(false);
   const fetchGlobalMasterNodes = async () => {
+    if (nodeScanRunning.current) return;
+    nodeScanRunning.current = true;
     setIsFetchingGlobalNodes(true);
+    await pickNode();
     const client = new ChainClient(nodeUrl());
     try {
       await client.connect();
       
       // Discover potential creators by scanning Fee Wallet transactions
       const potentialCreators = new Set<string>();
+      // Wallets we already care about go first, so the scan limit never drops them.
+      wallets.forEach(w => potentialCreators.add(w.address));
+      [...masterNodesRef.current, ...globalMasterNodesRef.current].forEach(n => n.creatorAddress && potentialCreators.add(n.creatorAddress));
       potentialCreators.add(FEE_WALLET_ADDRESS);
-      if (activeWalletIndex !== null) potentialCreators.add(wallets[activeWalletIndex].address);
       
       let feeMarker: any = undefined;
       let pages = 0;
@@ -1173,11 +1235,12 @@ export default function App() {
         airPages++;
       } while (airMarker && airPages < 3);
 
-      const addressesToScan = Array.from(potentialCreators).slice(0, 50);
+      const addressesToScan = Array.from(potentialCreators).slice(0, 60);
+      const scanned = new Set<string>();
       
       const allFoundNodes: MasterNodeData[] = [];
       
-      for (const addr of addressesToScan) {
+      const scan = async (addr: string) => {
         try {
           let nfts: any[] = [];
           let currentMarker: unknown = undefined;
@@ -1219,7 +1282,8 @@ export default function App() {
                    });
 
                    // Fetch real-time balance for the node if possible
-                   let airBalance = '0';
+                   const known = globalMasterNodesRef.current.find(n => n.nodeAddress === metadata.address);
+                   let airBalance = known?.airBalance || '0';
                    try {
                      const lines = await client.request({
                        command: 'account_lines',
@@ -1228,8 +1292,8 @@ export default function App() {
                      });
                      const airLine = lines.result.lines.find((l: any) => l.currency === AIR_CURRENCY && l.account === AIR_ISSUER);
                      airBalance = airLine ? airLine.balance : '0';
-                   } catch (e) {
-                     // Node might not be activated yet
+                   } catch (e: any) {
+                     if (e?.data?.error === 'actNotFound') airBalance = '0'; // otherwise keep the last good figure
                    }
 
                    allFoundNodes.push({
@@ -1247,7 +1311,7 @@ export default function App() {
                       totalDistributedAir: 0,
                       ownerAccruedAir: 0,
                       creatorAccruedAir: 0,
-                     createdAt: Date.now() - (Math.random() * 30 * 24 * 60 * 60 * 1000),
+                     createdAt: known?.createdAt || Date.now(),
                      nftTokenId: nft.NFTokenID,
                      totalInjectedLiquidity: airBalance,
                      totalDeposits: 0,
@@ -1260,9 +1324,14 @@ export default function App() {
               }
             }
           }
-        } catch (e) {
-          console.error(`Failed to scan ${addr}`, e);
+          scanned.add(addr);
+        } catch (e: any) {
+          if (e?.data?.error === 'actNotFound') scanned.add(addr);
+          else console.warn(`Failed to scan ${addr}`, e);
         }
+      };
+      for (let i = 0; i < addressesToScan.length; i += 5) {
+        await Promise.all(addressesToScan.slice(i, i + 5).map(scan));
       }
       
       // Filter out duplicates (if any)
@@ -1289,20 +1358,14 @@ export default function App() {
           return newNode;
         });
         
-        // Ensure our local nodes are also present in the global view (if not found by scanner)
-        masterNodes.forEach(localNode => {
-          if (!combined.some(n => n.nodeAddress === localNode.nodeAddress || (n.nftTokenId && n.nftTokenId === localNode.nftTokenId))) {
-            combined.push({ ...localNode, seed: '' });
-          } else {
-             const networkNode = combined.find(n => n.nodeAddress === localNode.nodeAddress);
-             if (networkNode && localNode.id.startsWith('mnode_')) {
-                // Keep local node id in sync to prevent duplicates
-                localNode.id = networkNode.id;
-                localNode.nftTokenId = networkNode.nftTokenId;
-             }
-          }
+        const seen = new Set(combined.map(n => n.nodeAddress));
+        // A node disappears only if its creator was actually read and no longer holds it.
+        [...prev, ...masterNodesRef.current].forEach(n => {
+          if (seen.has(n.nodeAddress) || (scanned.has(n.creatorAddress) && n.nftTokenId)) return;
+          seen.add(n.nodeAddress);
+          combined.push({ ...n, seed: '' });
         });
-        
+
         return Array.from(new Map(combined.map(n => [n.nodeAddress, n])).values());
       });
 
@@ -1340,7 +1403,10 @@ export default function App() {
       }
     } catch (err) {
       console.error('Failed to fetch global nodes:', err);
+      rotateNode();
+      setError('Could not reach the ledger to refresh master nodes. Showing the saved list; try Refresh again.');
     } finally {
+      nodeScanRunning.current = false;
       setIsFetchingGlobalNodes(false);
       await client.disconnect();
     }
@@ -1553,8 +1619,8 @@ export default function App() {
                         if (!isServiceFeePaid) {
                             return { ...miner, status: 'stopped' };
                         }
-                        const speed = Number((navigator as any).connection?.downlink) || 0; 
-                        const activeMinersCount = miners.filter(m => m.status === 'active').length;
+                        const speed = internetMbps();
+                        const activeMinersCount = prevMiners.filter(m => m.status === 'active').length;
                         const offlineNetworkBonus = activeMinersCount > 0 ? speed / activeMinersCount : 0;
                         const totalSpeed = (miner.minerType === 'oracle' ? 100 : (10 + miner.boostLevel + (miner.turboUntil && miner.turboUntil > Date.now() ? (miner.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (miner.nitroUntil && miner.nitroUntil > Date.now() ? (miner.nitroBonusMbps || 0) : 0) + getWalletBoostPerMiner(prevMiners, miner.walletAddress))) + offlineNetworkBonus;
                         const hashPower = totalSpeed * HASH_PER_MBPS;
@@ -1581,10 +1647,8 @@ export default function App() {
 
     if (miningStats.isMining) {
       miningIntervalRef.current = setInterval(() => {
-        const connection = (navigator as any).connection;
-        // Only a speed the browser really reports counts; nothing is assumed when it reports none.
-        const baseSpeed = Number(connection?.downlink) || 0;
-        const speed = baseSpeed;
+        // The measured speed of this device's internet connection; miner bonuses are added below.
+        const speed = internetMbps();
         
         setMiningStats(prev => ({ ...prev, currentSpeed: speed }));
 
@@ -1721,6 +1785,12 @@ export default function App() {
     if (IS_LUMA) return;
     const stakingInterval = setInterval(() => {
       setWallets(prevWallets => prevWallets.map(wallet => {
+        // The issuer holds no AIR, so it stakes none. This also clears figures saved from the old placeholder balance.
+        if (wallet.address === AIR_ISSUER) {
+          return wallet.accumulatedStakingAir || Number(wallet.airBalance)
+            ? { ...wallet, accumulatedStakingAir: 0, airBalance: '0' }
+            : wallet;
+        }
         if (wallet.airBalance && Number(wallet.airBalance) > 0) {
           // 50% APY = balance * 0.5 per year
           // Per second = (balance * 0.5) / (365 * 24 * 60 * 60)
@@ -2091,11 +2161,12 @@ export default function App() {
           command: 'subscribe',
           accounts: [wallet.address]
         });
+        if (!isMounted) { client.disconnect(); return; }
         
         client.on('transaction', (tx: any) => {
           if (!isMounted) return;
           
-          const transaction = tx.transaction;
+          const transaction = tx.transaction || tx.tx_json;
           if (transaction && transaction.TransactionType === 'Payment') {
             if (transaction.Account === FEE_WALLET_ADDRESS || transaction.Destination === FEE_WALLET_ADDRESS) {
               if (transaction.Memos) {
@@ -2106,7 +2177,7 @@ export default function App() {
                       const memoType = hexToString(memo.MemoType);
                       if (memoType === 'minerId') {
                         const minerId = hexToString(memo.MemoData);
-                        const txTimeMs = (transaction.date + 946684800) * 1000;
+                        const txTimeMs = transaction.date ? (transaction.date + 946684800) * 1000 : Date.now();
                         
                         setMiners(prev => {
                           const miner = prev.find(m => m.id === minerId || m.nftTokenId === minerId);
@@ -2310,8 +2381,9 @@ export default function App() {
     if (activeWalletIndex === null) return;
     const wallet = wallets[activeWalletIndex];
     
-    if (selectedMinersToConvert.length < 10) {
-      setError('Please select at least 10 miners to convert.');
+    const required = Math.max(1, 10 - getOwed(wallet.address).burnCredit);
+    if (selectedMinersToConvert.length < required) {
+      setError(`Please select at least ${required} miners to convert.`);
       return;
     }
 
@@ -2329,69 +2401,41 @@ export default function App() {
       await client.connect();
       const userWallet = Wallet.fromSeed(wallet.seed);
 
-      // 1. Burn the selected platform miner NFTs
-      let burnedCount = 0;
-      for (const minerId of selectedMinersToConvert) {
-        const miner = miners.find(m => m.id === minerId);
-        if (miner && miner.nftTokenId) {
-          try {
-            setTxModal({ isOpen: true, status: 'processing', message: `Burning Platform Miner NFT ${burnedCount + 1} of ${selectedMinersToConvert.length}...` });
-            await client.submitAndWait({
-              TransactionType: 'NFTokenBurn',
-              Account: userWallet.address,
-              NFTokenID: miner.nftTokenId
-            }, { wallet: userWallet });
-            burnedCount++;
-          } catch (burnErr) {
-            console.warn(`Failed to burn NFT ${miner.nftTokenId}:`, burnErr);
-            // Continue even if one burn fails, to not block the whole process
-          }
-        }
+      // 1. Burn the selected platform miner NFTs. Check they all exist before destroying any.
+      const owned: any = await client.request({ command: 'account_nfts', account: userWallet.address });
+      const ownedIds = new Set(owned.result.account_nfts.map((n: any) => n.NFTokenID));
+      const chosen = selectedMinersToConvert.map(id => miners.find(m => m.id === id));
+      if (chosen.some(m => !m?.nftTokenId || !ownedIds.has(m.nftTokenId))) {
+        throw new Error('Some selected miners are not on the ledger for this wallet. Nothing was burned.');
       }
+      let burnedCount = 0;
+      for (const miner of chosen as MinerData[]) {
+        setTxModal({ isOpen: true, status: 'processing', message: `Burning Platform Miner NFT ${burnedCount + 1} of ${chosen.length}...` });
+        let ok = false;
+        try {
+          const burn: any = await client.submitAndWait({ TransactionType: 'NFTokenBurn', Account: userWallet.address, NFTokenID: miner.nftTokenId! }, { wallet: userWallet });
+          ok = burn.result.meta?.TransactionResult === 'tesSUCCESS';
+        } catch (burnErr) {
+          console.warn(`Failed to burn NFT ${miner.nftTokenId}:`, burnErr);
+        }
+        if (!ok) {
+          addOwed(wallet.address, 'burnCredit', burnedCount);
+          setSelectedMinersToConvert([]);
+          throw new Error(`Stopped after ${burnedCount} burn(s). Those are saved as credit toward your next conversion.`);
+        }
+        burnedCount++;
+        setMiners(prev => prev.filter(m => m.id !== miner.id));
+        setTotalPlatformNFTs(prev => Math.max(0, prev - 1));
+      }
+      addOwed(wallet.address, 'burnCredit', -getOwed(wallet.address).burnCredit);
+      // The oracle is owed from here until the mint is confirmed.
+      addOwed(wallet.address, 'oracle', 1);
 
       setTxModal({ isOpen: true, status: 'processing', message: `Minting 1 Oracle Miner NFT...` });
 
       // 2. Mint the new Oracle Miner NFT
-      const mintTx = await client.submitAndWait({
-        TransactionType: 'NFTokenMint',
-        Account: userWallet.address,
-        NFTokenTaxon: 1000,
-        URI: convertStringToHex('AIR MINER ORACLE MINER'),
-        Flags: 8,
-        TransferFee: 0,
-      }, { wallet: userWallet });
-
-      if ((mintTx.result.meta as any).TransactionResult === 'tesSUCCESS') {
-        // Find the newly minted token ID
-        const nftsResponse = await client.request({
-          command: 'account_nfts',
-          account: userWallet.address
-        });
-        
-        const oracleMinerHex = convertStringToHex('AIR MINER ORACLE MINER').toUpperCase();
-        const newOracleNft = nftsResponse.result.account_nfts.find((nft: any) => nft.URI && nft.URI.toUpperCase() === oracleMinerHex && !miners.some(m => m.nftTokenId === nft.NFTokenID));
-        
-        let tokenId = '';
-        if (newOracleNft) {
-          tokenId = newOracleNft.NFTokenID;
-        } else {
-          // Fallback to metadata parsing
-          const meta = mintTx.result.meta as any;
-          meta.AffectedNodes?.forEach((node: any) => {
-            const createdOrModified = node.CreatedNode || node.ModifiedNode;
-            if (createdOrModified && createdOrModified.LedgerEntryType === 'NFTokenPage') {
-              const previousNFTs = node.ModifiedNode?.PreviousFields?.NFTokens || [];
-              const finalNFTs = createdOrModified.FinalFields?.NFTokens || createdOrModified.NewFields?.NFTokens || [];
-              
-              const prevIds = previousNFTs.map((t: any) => t.NFToken.NFTokenID);
-              const newTokens = finalNFTs.filter((t: any) => !prevIds.includes(t.NFToken.NFTokenID));
-              if (newTokens.length > 0) {
-                tokenId = newTokens[0].NFToken.NFTokenID;
-              }
-            }
-          });
-        }
-        if (!tokenId) tokenId = generateUniqueId('nft_');
+      const tokenId = await mintMiner(client, userWallet, 'AIR MINER ORACLE MINER');
+      addOwed(wallet.address, 'oracle', -1);
 
         const newOracleMiner: MinerData = {
           id: generateUniqueId('oracle_'),
@@ -2410,25 +2454,17 @@ export default function App() {
           walletAddress: wallet.address
         };
 
-        setMiners(prev => {
-          const remaining = prev.filter(m => !selectedMinersToConvert.includes(m.id));
-          return [...remaining, newOracleMiner];
-        });
+        setMiners(prev => [...prev, newOracleMiner]);
 
-        setTotalPlatformNFTs(prev => Math.max(0, prev - selectedMinersToConvert.length));
         setTotalOracleNFTs(prev => prev + 1);
 
-        addLog('system', `Converted ${selectedMinersToConvert.length} Platform Miners to 1 Oracle Miner`, ``, (mintTx.result as any).hash);
+        addLog('system', `Converted ${selectedMinersToConvert.length} Platform Miners to 1 Oracle Miner`);
         setTxModal({ 
           isOpen: true, 
           status: 'success', 
-          message: 'Successfully converted to Oracle Miner!',
-          hash: (mintTx.result as any).hash
+          message: 'Successfully converted to Oracle Miner!'
         });
         setSelectedMinersToConvert([]);
-      } else {
-        throw new Error((mintTx.result.meta as any).TransactionResult);
-      }
     } catch (err: any) {
       console.error('Conversion error:', err);
       setTxModal({ isOpen: false, status: 'idle', message: '' });
@@ -2532,7 +2568,7 @@ export default function App() {
     }
 
     setShowPurchaseConfirm(false);
-    const quantity = isFirstMiner ? 1 : (typeof purchaseQuantity === 'number' ? purchaseQuantity : 1);
+    const quantity = isFirstMiner ? 1 : isFirstMiner ? 1 : (typeof purchaseQuantity === 'number' ? purchaseQuantity : 1);
     const price = isFirstMiner ? 0 : MINER_PRICE_XRP * quantity;
     
     setTxModal({ isOpen: true, status: 'processing', message: isFirstMiner ? 'Checking claim status with database...' : `Initiating Purchase of ${quantity} Miner(s)...` });
@@ -2540,12 +2576,8 @@ export default function App() {
     if (isFirstMiner) {
       // 1. Check Server DB
       try {
-        const claimsRes = await fetch('/api/claims/' + wallet.address + (IS_LUMA ? '?network=LUMA' : ''));
-        if (claimsRes.ok) {
-          const claimsData = await claimsRes.json();
-          if (claimsData.freeMiner) {
-            throw new Error('This wallet has already claimed the Free Miner according to our server database!');
-          }
+        if ((await getClaims(wallet.address)).freeMiner) {
+          throw new Error('This wallet has already claimed the Free Miner according to our server database!');
         }
       } catch (err) {
         if (err.message && err.message.includes('already claimed')) {
@@ -2585,8 +2617,8 @@ export default function App() {
               typeof tx.Amount === 'string'
             ) {
               const amountXRP = parseFloat(tx.Amount as string) / 1000000;
-              if (amountXRP >= 15) {
-                totalPlatformPayments += Math.floor(amountXRP / 15);
+              if (amountXRP >= MINER_PRICE_XRP) {
+                totalPlatformPayments += Math.floor(amountXRP / MINER_PRICE_XRP);
               }
             }
           }
@@ -2595,11 +2627,7 @@ export default function App() {
         if (totalPlatformMints > totalPlatformPayments) {
           // Post update to database to keep in sync
           try {
-            await fetch('/api/claims/free-miner', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ address: wallet.address, network: CHAIN.id })
-            });
+            await recordClaim('free-miner', wallet.seed);
           } catch (e) {}
           throw new Error('This wallet has already claimed the Free Miner according to the XRPL ledger!');
         }
@@ -2624,24 +2652,9 @@ export default function App() {
         
         txHash = (tx.result as any).hash;
         addLog('purchase', `Purchased ${quantity} Miner(s)`, `${price} XRP`, txHash);
-      } else {
-        // Register in Server database
-        try {
-          await fetch('/api/claims/free-miner', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ address: wallet.address, network: CHAIN.id })
-          });
-        } catch (err) {
-          console.error('Failed to update server database:', err);
-        }
-
-        addLog('purchase', `Claimed Free Miner`, 'FREE');
-        const updatedWallets = [...wallets];
-        updatedWallets[activeWalletIndex] = { ...wallet, freeMinerClaimed: true };
-        setWallets(updatedWallets);
       }
 
+      let mintProblem = '';
       const newMiners: MinerData[] = [];
       for (let i = 0; i < quantity; i++) {
         const baseName = purchaseMinerName.trim() || 'Miner';
@@ -2649,54 +2662,17 @@ export default function App() {
         
         let tokenId = '';
         try {
-          const mintTx = await client.submitAndWait({
-            TransactionType: 'NFTokenMint',
-            Account: userWallet.address,
-            URI: convertStringToHex('AIR MINER PLATFORM MINER'),
-            Flags: 8, // tfTransferable
-            NFTokenTaxon: 1000,
-          }, { wallet: userWallet });
-          
-          if ((mintTx.result.meta as any).TransactionResult === 'tesSUCCESS') {
-            // Fetch NFTs to find the newly minted one
-            const nftsResponse = await client.request({
-              command: 'account_nfts',
-              account: userWallet.address
-            });
-            const platformMinerHex = convertStringToHex('AIR MINER PLATFORM MINER').toUpperCase();
-            const newPlatformNft = nftsResponse.result.account_nfts.find((nft: any) => 
-              nft.URI && nft.URI.toUpperCase() === platformMinerHex && 
-              !miners.some(m => m.nftTokenId === nft.NFTokenID) &&
-              !newMiners.some(m => m.nftTokenId === nft.NFTokenID)
-            );
-            
-            if (newPlatformNft) {
-              tokenId = newPlatformNft.NFTokenID;
-            } else {
-              // Fallback to metadata parsing if account_nfts hasn't updated yet
-              const meta = mintTx.result.meta as any;
-              meta.AffectedNodes?.forEach((node: any) => {
-                const createdOrModified = node.CreatedNode || node.ModifiedNode;
-                if (createdOrModified && createdOrModified.LedgerEntryType === 'NFTokenPage') {
-                  const previousNFTs = node.ModifiedNode?.PreviousFields?.NFTokens || [];
-                  const finalNFTs = createdOrModified.FinalFields?.NFTokens || createdOrModified.NewFields?.NFTokens || [];
-                  
-                  const prevIds = previousNFTs.map((t: any) => t.NFToken.NFTokenID);
-                  const newTokens = finalNFTs.filter((t: any) => !prevIds.includes(t.NFToken.NFTokenID));
-                  if (newTokens.length > 0) {
-                    tokenId = newTokens[0].NFToken.NFTokenID;
-                  }
-                }
-              });
-            }
-          }
-        } catch (mintErr) {
-          console.warn('Failed to mint NFT for Platform Miner', mintErr);
+          tokenId = await mintMiner(client, userWallet, 'AIR MINER PLATFORM MINER');
+        } catch (mintErr: any) {
+          if (isFirstMiner) throw new Error(`The free miner did not mint: ${mintErr.message}`);
+          addOwed(wallet.address, 'platform', quantity - i);
+          mintProblem = `Payment received, but ${quantity - i} miner(s) did not mint (${mintErr.message}). Use "Mint now" on the Miners page; you will not be charged again.`;
+          break;
         }
 
         newMiners.push({
           id: generateUniqueId('m_'),
-          nftTokenId: tokenId || generateUniqueId('nft_'),
+          nftTokenId: tokenId,
           name,
           purchaseDate: Date.now(),
           status: 'active',
@@ -2714,17 +2690,23 @@ export default function App() {
         });
       }
 
-      setMiners([...miners, ...newMiners]);
-      setTotalPlatformNFTs(prev => prev + quantity);
+      if (isFirstMiner) {
+        await recordClaim('free-miner', wallet.seed);
+        addLog('purchase', `Claimed Free Miner`, 'FREE');
+        setWallets(prev => prev.map(w => w.address === wallet.address ? { ...w, freeMinerClaimed: true } : w));
+      }
+
+      setMiners(prev => [...prev, ...newMiners]);
+      setTotalPlatformNFTs(prev => prev + newMiners.length);
       setTxModal({ 
         isOpen: true, 
-        status: 'success', 
-        message: isFirstMiner ? 'Free Miner Claimed!' : `${quantity} Miner(s) Purchased Successfully!`,
+        status: mintProblem ? 'error' : 'success', 
+        message: mintProblem || (isFirstMiner ? 'Free Miner Claimed!' : `${quantity} Miner(s) Purchased Successfully!`),
         txHash
       });
       refreshBalance(activeWalletIndex);
     } catch (e: any) {
-      setTxModal({ isOpen: true, status: 'error', message: e.message || 'Purchase Failed' });
+      setTxModal({ isOpen: true, status: 'error', message: /actNotFound|Account not found/.test(e?.data?.error || e?.message) ? `This wallet is not activated on ${CHAIN.name} yet. Send it a little ${CHAIN.native} first, then claim.` : e.message || 'Purchase Failed' });
     } finally {
       await client.disconnect();
     }
@@ -2774,107 +2756,33 @@ export default function App() {
       
       // Mint NFTs
       const newMiners: MinerData[] = [];
+      let mintProblem = '';
       for (let i = 0; i < quantity; i++) {
+        let tokenId = '';
         try {
-          const mintTx = await client.submitAndWait({
-            TransactionType: 'NFTokenMint',
-            Account: userWallet.address,
-            URI: convertStringToHex('AIR MINER ORACLE MINER'),
-            Flags: 8, // tfTransferable
-            NFTokenTaxon: 1000,
-          }, { wallet: userWallet });
-          
-          let tokenId = '';
-          if ((mintTx.result.meta as any).TransactionResult === 'tesSUCCESS') {
-            // Fetch NFTs to find the newly minted one
-            const nftsResponse = await client.request({
-              command: 'account_nfts',
-              account: userWallet.address
-            });
-            const oracleMinerHex = convertStringToHex('AIR MINER ORACLE MINER').toUpperCase();
-            const newOracleNft = nftsResponse.result.account_nfts.find((nft: any) => 
-              nft.URI && nft.URI.toUpperCase() === oracleMinerHex && 
-              !miners.some(m => m.nftTokenId === nft.NFTokenID) &&
-              !newMiners.some(m => m.nftTokenId === nft.NFTokenID)
-            );
-            
-            if (newOracleNft) {
-              tokenId = newOracleNft.NFTokenID;
-            } else {
-              // Fallback to metadata parsing if account_nfts hasn't updated yet
-              const meta = mintTx.result.meta as any;
-              meta.AffectedNodes?.forEach((node: any) => {
-                const createdOrModified = node.CreatedNode || node.ModifiedNode;
-                if (createdOrModified && createdOrModified.LedgerEntryType === 'NFTokenPage') {
-                  const previousNFTs = node.ModifiedNode?.PreviousFields?.NFTokens || [];
-                  const finalNFTs = createdOrModified.FinalFields?.NFTokens || createdOrModified.NewFields?.NFTokens || [];
-                  
-                  const prevIds = previousNFTs.map((t: any) => t.NFToken.NFTokenID);
-                  const newTokens = finalNFTs.filter((t: any) => !prevIds.includes(t.NFToken.NFTokenID));
-                  if (newTokens.length > 0) {
-                    tokenId = newTokens[0].NFToken.NFTokenID;
-                  }
-                }
-              });
-            }
-            if (!tokenId) tokenId = generateUniqueId('nft_');
-          }
-          
-          const baseName = purchaseMinerName.trim() || 'Oracle Node';
-          const name = quantity > 1 ? `${baseName} #${miners.length + i + 1}` : (purchaseMinerName.trim() || `Oracle Node #${miners.length + 1}`);
-          
-          newMiners.push({
-            id: generateUniqueId('m_'),
-            name,
-            purchaseDate: Date.now(),
-            status: 'active',
-            accumulatedXrp: 0,
-            accumulatedAir: 0,
-            accumulatedRlusd: 0,
-            multiplier: 1.0,
-            boostLevel: 0, // No boosts
-            serviceFeePaidUntil: Date.now() + SERVICE_FEE_DURATION_MS,
-            lastPaid: Date.now(),
-            lastCollectTime: Date.now(),
-            category: 'paid',
-            minerType: 'oracle',
-            nftTokenId: tokenId,
-            walletAddress: wallet.address
-          });
-        } catch (mintErr) {
-          console.warn('Failed to mint NFT for Oracle Miner', mintErr);
-          // Still add the miner locally even if mint fails on testnet/devnet due to some reason, 
-          // to ensure user gets what they paid for in the UI.
-          const baseName = purchaseMinerName.trim() || 'Oracle Node';
-          const name = quantity > 1 ? `${baseName} #${miners.length + i + 1}` : (purchaseMinerName.trim() || `Oracle Node #${miners.length + 1}`);
-          newMiners.push({
-            id: generateUniqueId('m_'),
-            name,
-            purchaseDate: Date.now(),
-            status: 'active',
-            accumulatedXrp: 0,
-            accumulatedAir: 0,
-            accumulatedRlusd: 0,
-            multiplier: 1.0,
-            boostLevel: 0,
-            serviceFeePaidUntil: Date.now() + SERVICE_FEE_DURATION_MS,
-            lastPaid: Date.now(),
-            lastCollectTime: Date.now(),
-            category: 'local',
-            minerType: 'oracle',
-            nftTokenId: generateUniqueId('nft_local_'),
-            walletAddress: wallet.address
-          });
+          tokenId = await mintMiner(client, userWallet, 'AIR MINER ORACLE MINER');
+        } catch (mintErr: any) {
+          addOwed(wallet.address, 'oracle', quantity - i);
+          mintProblem = `Payment received, but ${quantity - i} Oracle Miner(s) did not mint (${mintErr.message}). Use "Mint now" on the Miners page; you will not be charged again.`;
+          break;
         }
+        const baseName = purchaseMinerName.trim() || 'Oracle Node';
+        const name = quantity > 1 ? `${baseName} #${miners.length + i + 1}` : (purchaseMinerName.trim() || `Oracle Node #${miners.length + 1}`);
+        newMiners.push({
+          id: generateUniqueId('m_'), name, purchaseDate: Date.now(), status: 'active',
+          accumulatedXrp: 0, accumulatedAir: 0, accumulatedRlusd: 0, multiplier: 1.0, boostLevel: 0,
+          serviceFeePaidUntil: Date.now() + SERVICE_FEE_DURATION_MS, lastPaid: Date.now(), lastCollectTime: Date.now(),
+          category: 'paid', minerType: 'oracle', nftTokenId: tokenId, walletAddress: wallet.address
+        });
       }
 
       addLog('purchase', `Purchased ${quantity} Oracle Miner(s)`, `${price} XRP`, txHash);
-      setMiners([...miners, ...newMiners]);
-      setTotalOracleNFTs(prev => prev + quantity);
+      setMiners(prev => [...prev, ...newMiners]);
+      setTotalOracleNFTs(prev => prev + newMiners.length);
       setTxModal({ 
         isOpen: true, 
-        status: 'success', 
-        message: `${quantity} Oracle Miner(s) Purchased & Minted Successfully!`,
+        status: mintProblem ? 'error' : 'success', 
+        message: mintProblem || `${quantity} Oracle Miner(s) Purchased & Minted Successfully!`,
         txHash
       });
       refreshBalance(activeWalletIndex);
@@ -3629,6 +3537,8 @@ export default function App() {
 
   // Auto Pay Service Fees Effect
   const [isAutoPaying, setIsAutoPaying] = useState(false);
+  const autoPayLock = useRef(false);
+  const autoPayRetryAt = useRef(new Map<string, number>());
   useEffect(() => {
     if (activeWalletIndex === null || isAutoPaying) return;
     const wallet = wallets[activeWalletIndex];
@@ -3638,11 +3548,13 @@ export default function App() {
       const isEliminated = isFeeEliminatedForWallet(wallet.address);
       const expiredMiners = miners.filter(m => {
         if (m.walletAddress !== wallet.address || isEliminated) return false;
-        return !isMinerFeePaid(m, miners);
+        return !isMinerFeePaid(m, miners) && Date.now() >= (autoPayRetryAt.current.get(m.id) || 0);
       });
 
-      if (expiredMiners.length === 0) return;
+      if (expiredMiners.length === 0 || autoPayLock.current) return;
 
+      autoPayLock.current = true;
+      expiredMiners.forEach(m => autoPayRetryAt.current.set(m.id, Date.now() + 10 * 60 * 1000));
       setIsAutoPaying(true);
       const client = new ChainClient(nodeUrl());
       try {
@@ -3688,6 +3600,7 @@ export default function App() {
         console.error('Auto-pay connection failed:', err);
       } finally {
         await client.disconnect();
+        autoPayLock.current = false;
         setIsAutoPaying(false);
       }
     };
@@ -3745,196 +3658,9 @@ export default function App() {
     if (activeWalletIndex === null) return;
     setCollectAllState(prev => ({ ...prev, status: 'processing', error: undefined }));
 
-    if (IS_LUMA) {
-      const ok = await collectOnLuma(minersToProcess.map(m => ({ id: m.id, xrp: m.xrp, rlusd: m.rlusd })));
-      setCollectAllState(prev => ({ ...prev, isOpen: !ok ? prev.isOpen : false, status: ok ? 'completed' : 'error', error: ok ? undefined : 'Collection did not complete. See the message for details.' }));
-      return;
-    }
-
-    const client = new ChainClient(nodeUrl());
-    try {
-      await client.connect();
-      const userWallet = Wallet.fromSeed(wallets[activeWalletIndex].seed);
-      const feeWallet = IS_LUMA ? null! : feeSigner();
-      
-      // Node Routing Logic
-      const connectedNode = masterNodesRef.current.find(n => n.id === connectedNodeId) || globalMasterNodesRef.current.find(n => n.id === connectedNodeId);
-      const feeDest = FEE_WALLET_ADDRESS;
-      // Dedicated wallet for AIR payouts if we have node control
-      const nodeAirWallet = (connectedNode && connectedNode.seed) ? Wallet.fromSeed(connectedNode.seed) : feeWallet;
-
-      // Pre-flight check: fetch latest collection times from ledger
-      const lastCollectTimes = await getLastCollectionTimes(client, userWallet.address);
-
-      for (let i = startIndex; i < minersToProcess.length; i++) {
-        const m = minersToProcess[i];
-        setCollectAllState(prev => ({ ...prev, currentIndex: i }));
-        
-        try {
-          // Check if this miner was collected recently on another device
-          const ledgerLastCollect = lastCollectTimes.get(m.uniqueId);
-          const localMiner = miners.find(miner => miner.id === m.id);
-          
-          if (ledgerLastCollect && localMiner) {
-            if (ledgerLastCollect > (localMiner.lastCollectTime || 0) + 120000) {
-              console.warn(`Skipping ${m.name} as it was collected recently on another device.`);
-              
-              // Reset local balances
-              setMiners(prev => prev.map(miner => (miner.id === localMiner.id) ? {
-                ...miner,
-                accumulatedXrp: 0,
-                accumulatedAir: 0,
-                accumulatedRlusd: 0,
-                lastCollectTime: ledgerLastCollect
-              } : miner));
-              
-              continue; // Skip this miner
-            }
-          }
-
-          // Step 1: User pays fees
-          let txHash = '';
-          const feeMemos = [
-            {
-              Memo: {
-                MemoType: convertStringToHex('minerId').toUpperCase(),
-                MemoData: convertStringToHex(m.uniqueId).toUpperCase()
-              }
-            }
-          ];
-
-          if (m.feeXrp >= 0.000001) {
-            setCollectAllState(prev => ({ ...prev, status: 'processing', error: undefined }));
-            const xrpFeeTx = await client.submitAndWait({
-                TransactionType: 'Payment',
-                Account: userWallet.address,
-                Destination: feeDest,
-                Amount: xrpToDrops(m.feeXrp.toFixed(6)),
-                Memos: feeMemos
-            }, { wallet: userWallet });
-            if ((xrpFeeTx.result.meta as any).TransactionResult !== 'tesSUCCESS') throw new Error(`Xrp Fee payment failed for ${m.name}`);
-          }
-          if (m.feeAir >= 0.000001) {
-            const airFeeTx = await client.submitAndWait({
-                TransactionType: 'Payment',
-                Account: userWallet.address,
-                Destination: feeDest,
-                Amount: { currency: AIR_CURRENCY, issuer: AIR_ISSUER, value: m.feeAir.toFixed(6) },
-                Memos: feeMemos
-            }, { wallet: userWallet });
-            if ((airFeeTx.result.meta as any).TransactionResult !== 'tesSUCCESS') throw new Error(`Air Fee payment failed for ${m.name}`);
-          }
-          if (m.feeRlusd >= 0.000001) {
-            const rlusdFeeTx = await client.submitAndWait({
-                TransactionType: 'Payment',
-                Account: userWallet.address,
-                Destination: feeDest,
-                Amount: { currency: RLUSD_CURRENCY, issuer: RLUSD_ISSUER, value: m.feeRlusd.toFixed(6) },
-                Memos: feeMemos
-            }, { wallet: userWallet });
-            if ((rlusdFeeTx.result.meta as any).TransactionResult !== 'tesSUCCESS') throw new Error(`Rlusd Fee payment failed for ${m.name}`);
-          }
-
-          // Step 2: Full Rewards to User
-          if (m.xrp >= 0.000001) {
-            const rewardTx = await client.submitAndWait({
-              TransactionType: 'Payment',
-              Account: feeWallet.address,
-              Amount: xrpToDrops(m.xrp.toFixed(6)),
-              Destination: userWallet.address,
-              Memos: feeMemos
-            }, { wallet: feeWallet });
-            if ((rewardTx.result.meta as any).TransactionResult !== 'tesSUCCESS') throw new Error(`XRP Reward failed for ${m.name}`);
-            txHash = (rewardTx.result as any).hash;
-          }
-
-          if (m.air >= 0.000001) {
-            try {
-              const airRewardTx = await client.submitAndWait({
-                TransactionType: 'Payment',
-                Account: nodeAirWallet.address,
-                Amount: { currency: AIR_CURRENCY, issuer: AIR_ISSUER, value: m.air.toFixed(6) },
-                Destination: userWallet.address,
-                Memos: feeMemos
-              }, { wallet: nodeAirWallet });
-              if ((airRewardTx.result.meta as any).TransactionResult === 'tesSUCCESS') {
-                txHash = (airRewardTx.result as any).hash || txHash;
-              }
-            } catch (e) { console.warn('AIR Reward error', e); }
-          }
-
-          let rlusdRewardSuccessful = false;
-          if (m.rlusd >= 0.000001) {
-            try {
-              const rlusdRewardTx = await client.submitAndWait({
-                TransactionType: 'Payment',
-                Account: feeWallet.address,
-                Amount: { currency: RLUSD_CURRENCY, issuer: RLUSD_ISSUER, value: m.rlusd.toFixed(6) },
-                Destination: userWallet.address,
-                Memos: feeMemos
-              }, { wallet: feeWallet });
-              if ((rlusdRewardTx.result.meta as any).TransactionResult === 'tesSUCCESS') {
-                txHash = (rlusdRewardTx.result as any).hash || txHash;
-                rlusdRewardSuccessful = true;
-              } else {
-                console.warn('RLUSD Reward error, tesResult:', (rlusdRewardTx.result.meta as any).TransactionResult);
-              }
-            } catch (e) { console.warn('RLUSD Reward error', e); }
-          }
-
-          // Update state for this miner
-          setMiners(prev => prev.map(miner => miner.id === m.id ? { 
-            ...miner, 
-            accumulatedXrp: 0, 
-            accumulatedAir: 0, 
-            accumulatedRlusd: rlusdRewardSuccessful ? 0 : (miner.accumulatedRlusd || 0),
-            lastCollectTime: Date.now() 
-          } : miner));
-          
-          setWallets(prev => prev.map((w, idx) => idx === activeWalletIndex ? {
-            ...w,
-            totalCollectedXrp: (w.totalCollectedXrp || 0) + m.xrp,
-            totalCollectedAir: (w.totalCollectedAir || 0) + m.air,
-            totalCollectedRlusd: (w.totalCollectedRlusd || 0) + (rlusdRewardSuccessful ? m.rlusd : 0),
-          } : w));
-
-          addLog('collect', `Collected rewards from ${m.name}`, `${m.xrp.toFixed(4)} XRP / ${m.air.toFixed(4)} AIR / ${m.rlusd.toFixed(4)} RLUSD`, txHash);
-
-          // Broadcast to other tabs
-          try {
-            const channel = new BroadcastChannel(storageKey('airminer_sync'));
-            channel.postMessage({ type: 'MINER_COLLECTED', minerId: m.id, txTimeMs: Date.now() });
-            channel.close();
-          } catch (e) {}
-
-        } catch (minerErr: any) {
-          console.error(`Collection failed for ${m.name}:`, minerErr);
-          addLog('system', `Failed collection from ${m.name}`, minerErr.message || 'Transaction Error');
-          // We continue the loop so other miners still get processed
-        }
-
-        // Wait 10 seconds before next miner, unless it's the last one
-        if (i < minersToProcess.length - 1) {
-          await new Promise(resolve => setTimeout(resolve, 10000));
-        }
-      }
-
-      // Check and collect passive rewards at the end of standard collection
-      const currentWallet = wallets[activeWalletIndex];
-      if (currentWallet && ((currentWallet.accumulatedStakingAir || 0) + (currentWallet.accumulatedNodeAir || 0)) >= 0.00001) {
-        // We do a brief wait, then trigger the passive reward claim which has its own modal and disconnects cleanly
-        await new Promise(resolve => setTimeout(resolve, 5000));
-        await processStakingAndNodeRewards(activeWalletIndex);
-      }
-
-      setCollectAllState(prev => ({ ...prev, status: 'completed' }));
-      refreshBalance(activeWalletIndex);
-
-    } catch (e: any) {
-      setCollectAllState(prev => ({ ...prev, status: 'error', error: e.message || 'Collection Failed' }));
-    } finally {
-      await client.disconnect();
-    }
+    const ok = await collectViaServer(minersToProcess.map(m => ({ id: m.id, xrp: m.xrp, rlusd: m.rlusd, air: m.air })));
+    setCollectAllState(prev => ({ ...prev, isOpen: ok ? false : prev.isOpen, status: ok ? 'completed' : 'error', error: ok ? undefined : 'Collection did not complete. See the message for details.' }));
+    // Passive AIR is separate from miner rewards and is collected from its own card.
   };
 
   const collectRewards = async (minerId: string, type: 'xrp' | 'air' | 'rlusd' | 'all', confirmed = false) => {
@@ -3991,265 +3717,40 @@ export default function App() {
     setShowCollectConfirm({ isOpen: false, minerId: null, type: 'all' });
     setTxModal({ isOpen: true, status: 'processing', message: 'Verifying collection status...' });
 
-    if (IS_LUMA) {
-      await collectOnLuma([{ id: minerId, xrp: totalXrp, rlusd: totalRlusd }]);
-      return;
-    }
-
-    const client = new ChainClient(nodeUrl());
-    try {
-      await client.connect();
-      const userWallet = Wallet.fromSeed(wallets[activeWalletIndex].seed);
-      const feeWallet = IS_LUMA ? null! : feeSigner();
-      
-      // Master Node Routing
-      const connectedNode = masterNodesRef.current.find(n => n.id === connectedNodeId) || globalMasterNodesRef.current.find(n => n.id === connectedNodeId);
-      const feeDest = FEE_WALLET_ADDRESS;
-      const nodeAirWallet = (connectedNode && connectedNode.seed) ? Wallet.fromSeed(connectedNode.seed) : feeWallet;
-      
-      // Check ledger for recent collections to prevent double-collect across devices
-      const uniqueId = miner.nftTokenId || miner.id;
-      const lastCollectTimes = await getLastCollectionTimes(client, userWallet.address);
-      const ledgerLastCollect = lastCollectTimes.get(uniqueId);
-      
-      const now = Date.now();
-      const COOLDOWN_MS = 5 * 60 * 1000;
-      
-      if (ledgerLastCollect) {
-        // Check cooldown
-        if (now - ledgerLastCollect < COOLDOWN_MS) {
-          throw new Error('This miner was collected recently. Please wait for the cooldown.');
-        }
-        
-        // Check if the ledger collection is newer than our local lastCollectTime
-        // Add a 2-minute buffer to account for ledger time drift and local processing time
-        if (miner.lastCollectTime && ledgerLastCollect > miner.lastCollectTime + 120000) {
-          // The miner was collected on another device AFTER our local lastCollectTime!
-          // This means our local accumulated balance is invalid.
-          
-          // Reset local balances
-          setMiners(prev => prev.map(m => m.id === minerId ? {
-            ...m,
-            accumulatedXrp: 0,
-            accumulatedAir: 0,
-            accumulatedRlusd: 0,
-            lastCollectTime: ledgerLastCollect
-          } : m));
-          
-          throw new Error('Miner state out of sync. Another device collected rewards recently. Local balances have been reset.');
-        }
-      }
-
-      let txHash = '';
-
-      // Step 1: User pays fees
-      if (feeXrp > 0) {
-        setTxModal({ isOpen: true, status: 'processing', message: `Paying ${feeXrp.toFixed(6)} XRP Network Fee...` });
-        const xrpFeeTx = await client.submitAndWait({
-            TransactionType: 'Payment',
-            Account: userWallet.address,
-            Destination: feeDest,
-            Amount: xrpToDrops(feeXrp.toFixed(6)),
-            Memos: [{ Memo: { MemoType: convertStringToHex('COLLECTION_FEE'), MemoData: convertStringToHex(uniqueId) } }]
-        }, { wallet: userWallet });
-        if ((xrpFeeTx.result.meta as any).TransactionResult !== 'tesSUCCESS') throw new Error(`XRP Fee payment failed. Ensure you have enough XRP.`);
-      }
-
-      if (feeAir > 0) {
-        setTxModal({ isOpen: true, status: 'processing', message: `Paying ${feeAir.toFixed(4)} AIR Network Fee...` });
-        const airFeeTx = await client.submitAndWait({
-            TransactionType: 'Payment',
-            Account: userWallet.address,
-            Destination: feeDest,
-            Amount: { currency: AIR_CURRENCY, issuer: AIR_ISSUER, value: feeAir.toFixed(6) },
-            Memos: [{ Memo: { MemoType: convertStringToHex('COLLECTION_FEE'), MemoData: convertStringToHex(uniqueId) } }]
-        }, { wallet: userWallet });
-        if ((airFeeTx.result.meta as any).TransactionResult !== 'tesSUCCESS') throw new Error(`AIR Fee payment failed. Ensure you have enough AIR.`);
-      }
-
-      if (feeRlusd > 0) {
-        setTxModal({ isOpen: true, status: 'processing', message: `Paying ${feeRlusd.toFixed(4)} RLUSD Network Fee...` });
-        const rlusdFeeTx = await client.submitAndWait({
-            TransactionType: 'Payment',
-            Account: userWallet.address,
-            Destination: feeDest,
-            Amount: { currency: RLUSD_CURRENCY, issuer: RLUSD_ISSUER, value: feeRlusd.toFixed(6) },
-            Memos: [{ Memo: { MemoType: convertStringToHex('COLLECTION_FEE'), MemoData: convertStringToHex(uniqueId) } }]
-        }, { wallet: userWallet });
-        if ((rlusdFeeTx.result.meta as any).TransactionResult !== 'tesSUCCESS') throw new Error(`RLUSD Fee payment failed. Ensure you have enough RLUSD.`);
-      }
-
-      setTxModal({ isOpen: true, status: 'processing', message: 'Fees paid! Sending Rewards...' });
-
-      // Step 2: Full XRP rewards to User
-      if (totalXrp > 0) {
-        const rewardTx = await client.submitAndWait({
-          TransactionType: 'Payment',
-          Account: feeWallet.address,
-          Amount: xrpToDrops(totalXrp.toFixed(6)),
-          Destination: userWallet.address,
-          Memos: [
-            {
-              Memo: {
-                MemoType: convertStringToHex('minerId').toUpperCase(),
-                MemoData: convertStringToHex(uniqueId).toUpperCase()
-              }
-            }
-          ]
-        }, { wallet: feeWallet });
-
-        if ((rewardTx.result.meta as any).TransactionResult !== 'tesSUCCESS') {
-          throw new Error('XRP Reward payment failed');
-        }
-        txHash = (rewardTx.result as any).hash;
-      }
-
-      // Step 3: Full AIR rewards to User
-      if (totalAir > 0) {
-        setTxModal({ isOpen: true, status: 'processing', message: `Sending ${totalAir.toFixed(4)} AIR Rewards...` });
-        try {
-          const airRewardTx = await client.submitAndWait({
-            TransactionType: 'Payment',
-            Account: nodeAirWallet.address,
-            Amount: {
-              currency: AIR_CURRENCY,
-              issuer: AIR_ISSUER,
-              value: totalAir.toFixed(6)
-            },
-            Destination: userWallet.address,
-            Memos: [
-              {
-                Memo: {
-                  MemoType: convertStringToHex('minerId').toUpperCase(),
-                  MemoData: convertStringToHex(uniqueId).toUpperCase()
-                }
-              }
-            ]
-          }, { wallet: nodeAirWallet });
-          
-          if ((airRewardTx.result.meta as any).TransactionResult !== 'tesSUCCESS') {
-            console.warn('AIR Reward distribution failed, possibly no trustline');
-          } else {
-            txHash = (airRewardTx.result as any).hash || txHash;
-          }
-        } catch (airErr) {
-          console.warn('AIR Reward distribution error:', airErr);
-        }
-      }
-
-      let rlusdRewardSuccessful = false;
-
-      // Step 4: Full RLUSD rewards to User
-      if (totalRlusd > 0) {
-        setTxModal({ isOpen: true, status: 'processing', message: `Sending ${totalRlusd.toFixed(4)} RLUSD Rewards...` });
-        try {
-          const rlusdRewardTx = await client.submitAndWait({
-            TransactionType: 'Payment',
-            Account: feeWallet.address,
-            Amount: {
-              currency: RLUSD_CURRENCY,
-              issuer: RLUSD_ISSUER,
-              value: totalRlusd.toFixed(6)
-            },
-            Destination: userWallet.address,
-            Memos: [
-              {
-                Memo: {
-                  MemoType: convertStringToHex('minerId').toUpperCase(),
-                  MemoData: convertStringToHex(uniqueId).toUpperCase()
-                }
-              }
-            ]
-          }, { wallet: feeWallet });
-          
-          if ((rlusdRewardTx.result.meta as any).TransactionResult !== 'tesSUCCESS') {
-            console.warn('RLUSD Reward distribution failed, possibly no trustline or insufficient AMM liquidity');
-          } else {
-            txHash = (rlusdRewardTx.result as any).hash || txHash;
-            rlusdRewardSuccessful = true;
-          }
-        } catch (rlusdErr) {
-          console.warn('RLUSD Reward distribution error:', rlusdErr);
-        }
-      }
-
-      setMiners(prev => prev.map(m => m.id === minerId ? { 
-        ...m, 
-        accumulatedXrp: type === 'xrp' || type === 'all' ? 0 : m.accumulatedXrp, 
-        accumulatedAir: type === 'air' || type === 'all' ? 0 : m.accumulatedAir, 
-        accumulatedRlusd: (type === 'rlusd' || type === 'all') && rlusdRewardSuccessful ? 0 : (m.accumulatedRlusd || 0),
-        lastCollectTime: Date.now() 
-      } : m));
-      
-      setWallets(prev => prev.map((w, i) => i === activeWalletIndex ? {
-        ...w,
-        totalCollectedXrp: (w.totalCollectedXrp || 0) + (type === 'xrp' || type === 'all' ? totalXrp : 0),
-        totalCollectedAir: (w.totalCollectedAir || 0) + (type === 'air' || type === 'all' ? totalAir : 0),
-        totalCollectedRlusd: (w.totalCollectedRlusd || 0) + ((type === 'rlusd' || type === 'all') && rlusdRewardSuccessful ? totalRlusd : 0),
-      } : w));
-      
-      let logMsg = '';
-      if (type === 'all') logMsg = `${totalXrp.toFixed(4)} XRP / ${totalAir.toFixed(4)} AIR / ${totalRlusd.toFixed(4)} RLUSD`;
-      else if (type === 'xrp') logMsg = `${totalXrp.toFixed(4)} XRP`;
-      else if (type === 'rlusd') logMsg = `${totalRlusd.toFixed(4)} RLUSD`;
-      else logMsg = `${totalAir.toFixed(4)} AIR`;
-      
-      addLog('collect', `Collected rewards from Miner #${miners.findIndex(m => m.id === minerId) + 1}`, logMsg, txHash);
-      setTxModal({ 
-        isOpen: true, 
-        status: 'success', 
-        message: 'Rewards Collected Successfully!',
-        txHash 
-      });
-      
-      // Broadcast to other tabs
-      try {
-        const channel = new BroadcastChannel(storageKey('airminer_sync'));
-        channel.postMessage({ type: 'MINER_COLLECTED', minerId: uniqueId, txTimeMs: Date.now() });
-        channel.close();
-      } catch (e) {}
-
-      refreshBalance(activeWalletIndex);
-      checkTrustline();
-    } catch (e: any) {
-      setTxModal({ isOpen: true, status: 'error', message: e.message || 'Collection Failed' });
-    } finally {
-      await client.disconnect();
-    }
+    await collectViaServer([{ id: minerId, xrp: totalXrp, rlusd: totalRlusd, air: totalAir }]);
   };
 
-  /** LUMA collects LUMA and USD only; the server verifies and signs each payout. */
-  const collectOnLuma = async (items: { id: string; xrp: number; rlusd: number }[]) => {
+  const collectViaServer = async (items: { id: string; xrp: number; rlusd: number; air: number }[]) => {
     if (activeWalletIndex === null) return false;
     const index = activeWalletIndex;
     const address = wallets[index].address;
-    setTxModal({ isOpen: true, status: 'processing', message: 'Requesting LUMA payout...' });
+    setTxModal({ isOpen: true, status: 'processing', message: `Requesting ${CHAIN.native} payout...` });
     const ids = new Set(items.map(i => i.id));
-    const wanted = {
-      LUMA: items.reduce((a, i) => a + i.xrp, 0),
-      USD: items.reduce((a, i) => a + i.rlusd, 0),
-    };
+    const sum = (k: 'xrp' | 'rlusd' | 'air') => items.reduce((a, i) => a + (i[k] || 0), 0);
+    const parts = [
+      { asset: CHAIN.native, amount: sum('xrp'), miner: 'accumulatedXrp', total: 'totalCollectedXrp', trust: true },
+      { asset: CHAIN.stable, amount: sum('rlusd'), miner: 'accumulatedRlusd', total: 'totalCollectedRlusd', trust: hasRlusdTrustline },
+      ...(IS_LUMA ? [] : [{ asset: 'AIR', amount: sum('air'), miner: 'accumulatedAir', total: 'totalCollectedAir', trust: hasTrustline }]),
+    ];
     const net = 1 - getCollectionFeeRate(address);
     const done: string[] = [];
     const failed: string[] = [];
     let hash = '';
-    for (const asset of ['LUMA', 'USD'] as const) {
-      if (wanted[asset] * net < 0.000001) continue;
+    for (const { asset, amount, miner, total, trust } of parts) {
+      if (amount * net < 0.000001) continue;
       try {
-        if (asset === 'USD' && !hasRlusdTrustline) throw new Error('set the USD trustline first');
-        const r = await lumaCollect(address, asset, wanted[asset] * net);
+        if (!trust) throw new Error(`set the ${asset} trustline first`);
+        const r = await serverCollect(address, asset, amount * net);
         hash = r.hash;
         done.push(`${r.paid.toFixed(6)} ${asset}`);
-        setMiners(prev => prev.map(m => ids.has(m.id) ? { ...m, [asset === 'LUMA' ? 'accumulatedXrp' : 'accumulatedRlusd']: 0, lastCollectTime: Date.now() } : m));
-        setWallets(prev => prev.map((w, i) => i !== index ? w : asset === 'LUMA'
-          ? { ...w, totalCollectedXrp: (w.totalCollectedXrp || 0) + r.paid }
-          : { ...w, totalCollectedRlusd: (w.totalCollectedRlusd || 0) + r.paid }));
+        setMiners(prev => prev.map(m => ids.has(m.id) ? { ...m, [miner]: 0, lastCollectTime: Date.now() } : m));
+        setWallets(prev => prev.map((w: any, i) => i !== index ? w : { ...w, [total]: (w[total] || 0) + r.paid }));
       } catch (e: any) {
         failed.push(`${asset}: ${e.message}`);
       }
     }
     if (done.length) {
-      addLog('collect', 'Collected LUMA rewards', done.join(' / '), hash);
+      addLog('collect', `Collected ${CHAIN.native} rewards`, done.join(' / '), hash);
       setTxModal({ isOpen: true, status: 'success', message: `Collected ${done.join(' and ')}${failed.length ? `. Not collected - ${failed.join('; ')}` : ''}`, txHash: hash });
       refreshBalance(index);
     } else {
@@ -4477,7 +3978,7 @@ export default function App() {
           airBalance = airLine.balance;
           hasAirTrustline = true;
         } else if (wallet.address === AIR_ISSUER) {
-          airBalance = '100000000000';
+          airBalance = '0'; // an issuer cannot hold its own token
           hasAirTrustline = true;
         }
 
@@ -4486,7 +3987,7 @@ export default function App() {
           rlusdBalance = rlusdLine.balance;
           hasRlusdTrustline = true;
         } else if (wallet.address === RLUSD_ISSUER) {
-          rlusdBalance = '334777023.3517137';
+          rlusdBalance = '0';
           hasRlusdTrustline = true;
         }
 
@@ -4850,12 +4351,9 @@ export default function App() {
         let isFreeMinerClaimedOnServer = false;
         let isAirdropClaimedOnServer = false;
         try {
-          const claimsRes = await fetch('/api/claims/' + wallet.address + (IS_LUMA ? '?network=LUMA' : ''));
-          if (claimsRes.ok) {
-            const claimsData = await claimsRes.json();
-            isFreeMinerClaimedOnServer = !!claimsData.freeMiner;
-            isAirdropClaimedOnServer = !!claimsData.airdrop;
-          }
+          const claimsData = await getClaims(wallet.address);
+          isFreeMinerClaimedOnServer = !!claimsData.freeMiner;
+          isAirdropClaimedOnServer = !!claimsData.airdrop;
         } catch (err) {
           console.warn('Failed to fetch claims from server database:', err);
         }
@@ -5044,12 +4542,8 @@ export default function App() {
     
     // 1. Check Server DB
     try {
-      const claimsRes = await fetch('/api/claims/' + wallet.address + (IS_LUMA ? '?network=LUMA' : ''));
-      if (claimsRes.ok) {
-        const claimsData = await claimsRes.json();
-        if (claimsData.airdrop) {
-          throw new Error('This wallet has already claimed the 10,000 AIR Airdrop according to our server database!');
-        }
+      if ((await getClaims(wallet.address)).airdrop) {
+        throw new Error('This wallet has already claimed the 10,000 AIR Airdrop according to our server database!');
       }
     } catch (err) {
       if (err.message && err.message.includes('already claimed')) {
@@ -5086,11 +4580,7 @@ export default function App() {
       if (alreadyClaimedOnChain) {
         // Post update to database to keep in sync
         try {
-          await fetch('/api/claims/airdrop', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ address: wallet.address, network: CHAIN.id })
-          });
+          await recordClaim('airdrop', wallet.seed);
         } catch (e) {}
         throw new Error('This wallet has already claimed the 10,000 AIR Airdrop according to the XRPL ledger!');
       }
@@ -5119,11 +4609,7 @@ export default function App() {
       if (result.result.meta && typeof result.result.meta !== 'string' && result.result.meta.TransactionResult === 'tesSUCCESS') {
         // Register in Server database
         try {
-          await fetch('/api/claims/airdrop', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ address: wallet.address, network: CHAIN.id })
-          });
+          await recordClaim('airdrop', wallet.seed);
         } catch (err) {
           console.error('Failed to update server database:', err);
         }
@@ -5691,6 +5177,9 @@ export default function App() {
       fileReader.onload = (e) => {
         try {
           const imported = JSON.parse(e.target?.result as string);
+          if (imported && typeof imported === 'object' && !Array.isArray(imported)) {
+            for (const k of ['miners', 'wallets', 'activityLogs']) if (imported[k]) imported[k] = asList(imported[k]);
+          }
           
           if (Array.isArray(imported)) {
             // Legacy format (just miners array)
@@ -6168,6 +5657,7 @@ export default function App() {
     const client = new ChainClient(nodeUrl());
     try {
       await client.connect();
+      if (!seedToUse) feeSigner(); // throws before anything is paid
       
       const userWallet = Wallet.fromSeed(activeWallet.seed);
 
@@ -8160,7 +7650,15 @@ export default function App() {
           { label: 'Ready to collect', value: walletMiners.reduce((a, m) => a + m.accumulatedXrp, 0).toFixed(6), unit: CHAIN.native },
         ]} />
         {(currentPage === 'dashboard' || currentPage === 'wallets') && (
-          <div className="mb-6 empty:mb-0"><UsdActivation address={activeWalletIndex !== null ? wallets[activeWalletIndex]?.address : undefined} seed={activeWalletIndex !== null ? wallets[activeWalletIndex]?.seed : undefined} /><LumaImport hasWallets={wallets.length > 0} onImport={(list) => { setWallets(list); setActiveWalletIndex(0); }} /></div>
+          <div className="mb-6 empty:mb-0"><UsdActivation address={activeWalletIndex !== null ? wallets[activeWalletIndex]?.address : undefined} seed={activeWalletIndex !== null ? wallets[activeWalletIndex]?.seed : undefined} /><SpeedCard />{activeWalletIndex !== null && !hasClaimedFreeMiner && (
+              <div className="glass-card rounded-2xl border border-emerald-500/40 p-4 mb-6 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-bold text-white">Your free {CHAIN.name} miner is ready</div>
+                  <div className="text-xs text-slate-400">One per wallet. It is minted as an NFT, so the wallet needs a little {CHAIN.native} for the reserve and network fee.</div>
+                </div>
+                <button onClick={() => { setMinerTab('platform'); setPurchaseQuantity(1); setPurchaseMinerName(''); purchaseMiner(true); }} className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black">Claim free miner</button>
+              </div>
+            )}<OwedMints address={activeWalletIndex !== null ? wallets[activeWalletIndex]?.address : undefined} seed={activeWalletIndex !== null ? wallets[activeWalletIndex]?.seed : undefined} onMinted={(type, tokenId) => setMiners(prev => prev.some(m => m.nftTokenId === tokenId) ? prev : [...prev, { id: generateUniqueId('m_'), name: `${type === 'oracle' ? 'Oracle Node' : 'Miner'} #${prev.length + 1}`, purchaseDate: Date.now(), status: 'active', accumulatedXrp: 0, accumulatedAir: 0, accumulatedRlusd: 0, multiplier: 1, boostLevel: 0, serviceFeePaidUntil: Date.now() + SERVICE_FEE_DURATION_MS, lastPaid: Date.now(), lastCollectTime: Date.now(), category: 'paid', minerType: type, nftTokenId: tokenId, walletAddress: wallets[activeWalletIndex!].address }])} /><LumaImport hasWallets={wallets.length > 0} onImport={(list) => { setWallets(list); setActiveWalletIndex(0); }} /></div>
         )}
         <AnimatePresence mode="wait">
           {currentPage === 'dashboard' && (
@@ -9233,7 +8731,7 @@ export default function App() {
                           <div data-air="" className="space-y-1">
                             <span className="text-[10px] text-slate-500 font-bold uppercase tracking-tighter">Wallet AIR Balance</span>
                             <div className="flex items-center gap-2">
-                              <div className="text-2xl font-black text-white">{activeWallet?.airBalance ? Number(activeWallet.airBalance).toFixed(4) : '0.0000'}</div>
+                              <div className="text-2xl font-black text-white">{Number(activeWallet?.airBalance || 0).toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 4 })}</div>
                               <button 
                                 onClick={() => setCurrentPage('purchase-air')}
                                 className="px-2 py-1 rounded bg-blue-500/20 text-blue-400 text-[10px] font-bold hover:bg-blue-500/30 transition-colors"
@@ -9244,6 +8742,7 @@ export default function App() {
                           </div>
                           <div className="text-[10px] font-bold text-emerald-400 bg-emerald-400/10 px-2 py-1 rounded-lg shrink-0">50% APY / POOL</div>
                         </div>
+                        {activeWallet?.address === AIR_ISSUER && <p className="text-xs text-slate-400">This is the AIR issuer wallet. It creates AIR rather than holding it, so it earns no passive AIR.</p>}
                         <div className="flex justify-between items-end">
                           <div className="space-y-1">
                             <span className="text-[10px] text-slate-500 font-bold uppercase tracking-tighter">Pending Passive Rewards</span>
@@ -13069,7 +12568,8 @@ export default function App() {
                     setTxModal({ isOpen: true, status: 'processing', message: 'Processing sell back...' });
                     
                     try {
-                      const client = new Client("wss://s.altnet.rippletest.net:51233");
+                      const feeWallet = feeSigner(); // throws before anything is burned
+                      const client = new ChainClient(nodeUrl());
                       await client.connect();
                       
                       const wallet = Wallet.fromSeed(wallets[activeWalletIndex].seed);
@@ -13093,7 +12593,6 @@ export default function App() {
                       }
                       
                       // 2. Send 50,000 AIR from fee wallet to user wallet
-                      const feeWallet = feeSigner();
                       const airPaymentTx: any = {
                         TransactionType: "Payment",
                         Account: feeWallet.address,

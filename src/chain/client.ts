@@ -1,12 +1,12 @@
 import { Client } from 'xrpl';
-import { CHAIN, IS_LUMA } from './config';
+import { CHAIN } from './config';
+import { payoutsReady } from './payout';
 
-// The fee wallet seed is not part of this code, so XRPL purchases cannot be delivered. A static host
-// has no payout server either. Refuse those payments before anything is signed.
-const STATIC_HOST = import.meta.env.VITE_STATIC === '1';
-function refuseUndeliverable(tx: any) {
-  if (typeof tx === 'object' && tx?.Destination === CHAIN.feeWallet && (!IS_LUMA || STATIC_HOST)) {
-    throw new Error('Purchases and fee payments are switched off on this site, because nothing could be delivered. Nothing was sent.');
+// Money sent to the fee wallet is only worth anything if rewards can come back, so refuse it
+// before signing unless a payout server is answering.
+async function refuseUndeliverable(tx: any) {
+  if (typeof tx === 'object' && tx?.Destination === CHAIN.feeWallet && !(await payoutsReady())) {
+    throw new Error('Purchases and fee payments are switched off here, because nothing could be delivered. Nothing was sent.');
   }
 }
 
@@ -20,7 +20,7 @@ export class ChainClient extends Client {
     for (const name of ['autofill', 'submit', 'submitAndWait'] as const) {
       const original = (this as any)[name].bind(this);
       (this as any)[name] = async (tx: any, ...rest: any[]) => {
-        refuseUndeliverable(tx);
+        await refuseUndeliverable(tx);
         return original(tx, ...rest);
       };
     }
