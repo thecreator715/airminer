@@ -278,7 +278,7 @@ export default function App() {
   }, []);
 
   const [currentPage, setCurrentPage] = useState<Page>('dashboard');
-  const [minerTab, setMinerTab] = useState<'all' | 'platform' | 'oracle' | 'air-node' | 'master-node'>('platform');
+  const [minerTab, setMinerTab] = useState<'all' | 'platform' | 'oracle' | 'air-node' | 'master-node'>('all');
   const [wallets, setWallets] = useState<WalletData[]>([]);
   const [miners, setMiners] = useState<MinerData[]>([]);
   const [totalOracleNFTs, setTotalOracleNFTs] = useState(0);
