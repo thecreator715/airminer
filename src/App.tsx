@@ -9020,7 +9020,7 @@ export default function App() {
             </motion.div>
           )}
 
-          {currentPage === 'about' && <AboutPage go={setCurrentPage} />}
+          {currentPage === 'about' && <AboutPage go={setCurrentPage} owned={miners.filter(m => m.walletAddress === activeWallet?.address).length} active={miners.filter(m => m.walletAddress === activeWallet?.address && m.status === 'active').length} />}
 
           {currentPage === 'settings' && <SettingsPage theme={theme} setTheme={setTheme} auto={autoCollectConfig} setAuto={setAutoCollectConfig} />}
 

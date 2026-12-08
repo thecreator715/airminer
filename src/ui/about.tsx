@@ -1,7 +1,8 @@
-import { useRef } from 'react';
-import { Cpu, Gauge, Globe, Gift, Radio, Server, Coins, PieChart, LineChart, Repeat, ShieldCheck, Users, Calculator, Clock } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, Calculator, Check, Coins, Cpu, Gauge, Gift, Globe, LineChart, PieChart, Plus, Radio, Send, Server, ShieldCheck, Wifi, Zap } from 'lucide-react';
 import { CHAIN, IS_LUMA } from '../chain/config';
-import { GPU_MAX_BONUS, GPU_PRICE } from '../chain/gpu';
+import { GPU_MAX_BONUS, GPU_PRICE, gpuMbps } from '../chain/gpu';
+import { internetMbps } from '../chain/netspeed';
 import { Page } from '../types';
 import './about.css';
 
@@ -31,113 +32,138 @@ const products = (coin: string): Product[] => [
     specs: [['Link', 'Connection NFT'], ['Asset', 'AIR'], ['Yield', 'Set per node']], note: 'Launching nodes, and paying out of nodes whose key is not on your device, are not available here.' },
 ];
 
+/** This device's real speed, sampled once a second while the page is open. */
+function LiveConsole({ active, owned }: { active: number; owned: number }) {
+  const [samples, setSamples] = useState<number[]>([]);
+  useEffect(() => {
+    const tick = () => setSamples(v => [...v.slice(-39), internetMbps() + gpuMbps()]);
+    tick();
+    const t = setInterval(tick, 1000);
+    return () => clearInterval(t);
+  }, []);
+  const now = samples[samples.length - 1] || 0;
+  const top = Math.max(1, ...samples) * 1.15;
+  const points = samples.map((v, i) => `${(i / 39) * 300},${100 - (v / top) * 100}`).join(' ');
+  return (
+    <div className="ab-console">
+      <div className="ab-console-bar"><span><i />Your rig, live</span><em>{CHAIN.name}</em></div>
+      <small>Connection speed</small>
+      <strong>{now ? now.toFixed(1) : '—'}<u>{now ? 'Mbps' : 'measuring'}</u></strong>
+      <svg viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden>
+        <defs><linearGradient id="abfill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#38bdf8" stopOpacity=".35" /><stop offset="1" stopColor="#38bdf8" stopOpacity="0" /></linearGradient></defs>
+        {samples.length > 1 && <>
+          <polygon points={`0,100 ${points} ${((samples.length - 1) / 39) * 300},100`} fill="url(#abfill)" />
+          <polyline points={points} fill="none" stroke="#38bdf8" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+        </>}
+      </svg>
+      <dl>
+        <div><dt>Miners</dt><dd>{owned}</dd></div>
+        <div><dt>Running</dt><dd>{active}</dd></div>
+        <div><dt>Network</dt><dd>{CHAIN.native}</dd></div>
+      </dl>
+    </div>
+  );
+}
+
 const features: [typeof Cpu, string, string][] = [
-  [Coins, 'Collect everything', 'One tap pays out all your miners in batches, with a receipt for each.'],
-  [LineChart, 'Live reward charts', 'Charts of what each miner actually earned today.'],
-  [PieChart, 'Portfolio', 'Available balance, every token, and your history on both chains.'],
-  [Calculator, 'Estimates', 'See what your current speed works out to per day, week and year.'],
-  [Clock, 'Auto collect', 'Hourly, every six hours or daily.'],
-  [Repeat, 'Two networks', 'Switch between the XRP Ledger and LUMA from the top bar.'],
-  [ShieldCheck, 'Your keys', 'Wallets stay on your device, with encrypted backup and restore.'],
-  [Users, 'Global miners', 'See the wallets mining across the network.'],
+  [Coins, 'Batch collection', 'Pay out every miner together, by hand or on a schedule, with a receipt for each.'],
+  [LineChart, 'Reward analytics', 'Charts of what your miners, GPU and nodes have actually recorded.'],
+  [Send, 'Send and receive', `Move ${IS_LUMA ? 'LUMA' : 'XRP'} and tokens, with a review step before anything is signed.`],
+  [PieChart, 'Portfolio', 'Balances, every token and your history on the XRP Ledger and LUMA.'],
+  [Calculator, 'Estimates', 'What your current speed works out to per day, week and year.'],
+  [ShieldCheck, 'Self custody', 'Keys stay on your device, with encrypted backup and restore.'],
 ];
 
-export function AboutPage({ go }: { go: (p: Page) => void }) {
+export function AboutPage({ go, active, owned }: { go: (p: Page) => void; active: number; owned: number }) {
   const root = useRef<HTMLDivElement>(null);
   const list = products(CHAIN.native).filter(p => !IS_LUMA || !p.xrplOnly);
   const jump = (id: string) => root.current?.querySelector(`[data-id="${id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  const sections = [['how', 'How it works'], ['miners', 'Products'], ['boosts', 'Boosts'], ['app', 'Platform'], ...(IS_LUMA ? [] : [['token', 'AIR']]), ['faq', 'FAQ']];
-  const boosts: [string, string, string][] = [
-    ['Boost', 'A lasting +1 Mbps on a platform miner, up to 10 levels.', `1 ${CHAIN.native}`],
-    ['Turbo', 'Extra speed for a limited time.', `10 ${CHAIN.native}`],
-    ['Nitro', 'A timed increase with a bonus drawn when you start it.', `10 ${CHAIN.native}`],
+  const faq = [
+    ['What does it cost?', 'Miners and optional boosts. There are no service or collection fees, and you can collect as often as you like. Normal network fees apply.'],
+    [`How do I get ${CHAIN.stable} rewards?`, `${CHAIN.stable} needs a one-time activation of 25 for the wallet.`],
+    ['Are earnings guaranteed?', 'No. Estimates follow your current speed, and every payout depends on the payout wallet being funded and running.'],
+    ['Is this securing the ledger?', 'No. Mining here is AIRMINER’s reward system. The ledger has its own validators.'],
   ];
 
   return (
     <div className="ab" ref={root}>
       <header className="ab-hero">
         <div>
-          <p className="ab-eyebrow">AIRMINER · {CHAIN.name}</p>
-          <h1>Mining that runs on your connection.</h1>
-          <p className="ab-lead">Operate miners from your browser. Hash power follows your live internet speed, and rewards are paid in {IS_LUMA ? 'LUMA and USD' : 'XRP, AIR and RLUSD'}.</p>
+          <span className="ab-pill"><Zap size={12} fill="currentColor" />Browser mining on {CHAIN.name}</span>
+          <h1>Turn bandwidth into <em>hash power.</em></h1>
+          <p className="ab-lead">AIRMINER runs your miners in the browser, powered by your live internet speed, with rewards in {IS_LUMA ? 'LUMA and USD' : 'XRP, AIR and RLUSD'}.</p>
           <div className="ab-cta">
-            <button type="button" className="ab-btn" onClick={() => go('miners')}>Open miners</button>
-            <button type="button" className="ab-btn ghost" onClick={() => jump('miners')}>Compare products</button>
+            <button type="button" className="ab-btn" onClick={() => go('miners')}>Start mining<ArrowRight size={16} /></button>
+            <button type="button" className="ab-btn ghost" onClick={() => jump('lineup')}>View miners</button>
           </div>
+          <ul className="ab-trust">{['No service fees', 'Unlimited collections', 'Your keys, your wallet'].map(t => <li key={t}><Check size={14} />{t}</li>)}</ul>
         </div>
-        <dl className="ab-facts">
-          <div><dt>Hash rate</dt><dd>1 Mbps = 1 hash</dd></div>
-          <div><dt>Service and collection fees</dt><dd>None</dd></div>
-          <div><dt>Collections</dt><dd>Unlimited</dd></div>
-          <div><dt>Wallet keys</dt><dd>Stay on your device</dd></div>
-        </dl>
+        <LiveConsole active={active} owned={owned} />
       </header>
 
-      <nav className="ab-nav" aria-label="On this page">
-        {sections.map(([id, n]) => <button type="button" key={id} onClick={() => jump(id)}>{n}</button>)}
-      </nav>
-
-      <section className="ab-section" data-id="how">
-        <h2>How it works</h2>
-        <ol className="ab-grid">
-          <li><span>01</span><h3>Add a wallet</h3><p>Create or import a wallet. It needs a little {CHAIN.native} for the ledger reserve.</p></li>
-          <li><span>02</span><h3>Start a miner</h3><p>Claim the free platform miner or buy more. Each runs at its base speed plus your connection.</p></li>
-          <li><span>03</span><h3>Collect rewards</h3><p>Collect all miners together, by hand or on a schedule. Normal network fees apply.</p></li>
-        </ol>
+      <section>
+        <div className="ab-title"><span>How it adds up</span><h2>One simple rule: 1 Mbps is 1 hash.</h2></div>
+        <div className="ab-flow">
+          {([[Cpu, 'Miner base', '10 or 100 Mbps'], [Wifi, 'Your connection', 'Shared by running miners'], [Zap, 'Boosts and GPU', 'Optional extra speed']] as [typeof Cpu, string, string][]).map(([Icon, n, t], i) => (
+            <div className="ab-node" key={n}><Icon size={20} /><b>{n}</b><small>{t}</small>{i < 2 && <Plus className="ab-op" size={16} />}</div>
+          ))}
+          <div className="ab-node total"><ArrowRight className="ab-eq" size={16} /><Coins size={20} /><b>Hash power</b><small>Sets your reward rate</small></div>
+        </div>
       </section>
 
-      <section className="ab-section" data-id="miners">
-        <h2>Products</h2>
-        <div className="ab-list">
-          {list.map(p => (
-            <article key={p.id}>
-              <div className="ab-name"><p.icon size={20} strokeWidth={1.6} /><div><h3>{p.name}</h3><small>{p.kicker}</small></div></div>
-              <div className="ab-copy"><p>{p.text}</p>{p.note && <p className="ab-note">{p.note}</p>}</div>
-              <dl>{p.specs.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-              <button type="button" className="ab-link" onClick={() => go(p.page)}>{p.cta} →</button>
-            </article>
+      <section data-id="lineup">
+        <div className="ab-title"><span>Lineup</span><h2>Choose how you mine.</h2></div>
+        <div className={`ab-cards ${list.length === 4 ? 'two' : ''}`}>
+          {list.map(p => {
+            const [, price] = p.specs[0][0] === 'Price' ? p.specs[0] : ['', ''];
+            return (
+              <article key={p.id} className={p.id === 'oracle' ? 'hot' : ''}>
+                <header><i><p.icon size={22} strokeWidth={1.7} /></i><div><h3>{p.name}</h3><small>{p.kicker}</small></div></header>
+                <div className="ab-price">{price || 'AIR'}<small>{price ? (price === 'Free' ? 'one per wallet' : 'to buy') : 'powered reserves'}</small></div>
+                <p>{p.text}</p>
+                <ul>{p.specs.filter(x => x[0] !== 'Price').map(([k, v]) => <li key={k}><Check size={14} /><span>{k}</span><b>{v}</b></li>)}</ul>
+                {p.note && <p className="ab-note">{p.note}</p>}
+                <button type="button" className={p.id === 'oracle' ? 'ab-btn' : 'ab-btn ghost'} onClick={() => go(p.page)}>{p.cta}<ArrowRight size={15} /></button>
+              </article>
+            );
+          })}
+        </div>
+        <div className="ab-boosts">
+          {([['Boost', '+1 Mbps, lasting, up to 10 levels', `1 ${CHAIN.native}`], ['Turbo', 'Extra speed for a limited time', `10 ${CHAIN.native}`], ['Nitro', 'Timed increase with a drawn bonus', `10 ${CHAIN.native}`]]).map(([n, t, price]) => (
+            <div key={n}><div><b>{n}</b><small>{t}</small></div><strong>{price}</strong></div>
           ))}
         </div>
       </section>
 
-      <section className="ab-section" data-id="boosts">
-        <h2>Optional boosts</h2>
-        <table>
-          <thead><tr><th>Boost</th><th>What it does</th><th>Price</th></tr></thead>
-          <tbody>{boosts.map(([n, t, price]) => <tr key={n}><td>{n}</td><td>{t}</td><td>{price}</td></tr>)}</tbody>
-        </table>
-      </section>
-
-      <section className="ab-section" data-id="app">
-        <h2>Platform</h2>
-        <div className="ab-grid four">
-          {features.map(([Icon, n, t]) => <div key={n}><Icon size={18} strokeWidth={1.6} /><h3>{n}</h3><p>{t}</p></div>)}
+      <section>
+        <div className="ab-title"><span>Platform</span><h2>Everything to run the operation.</h2></div>
+        <div className="ab-features">
+          {features.map(([Icon, n, t]) => <div key={n}><i><Icon size={20} strokeWidth={1.7} /></i><h3>{n}</h3><p>{t}</p></div>)}
         </div>
       </section>
 
       {!IS_LUMA && (
-        <section className="ab-section" data-id="token">
-          <h2>The AIR token</h2>
-          <p>Earned by miners and held by Master Nodes. Every 10,000 AIR held adds 0.10 Mbps, and held AIR accrues passive rewards at up to 50% a year.</p>
-          <dl className="ab-grid">
-            <div><dt>Capped supply</dt><dd>100B</dd></div>
-            <div><dt>Set aside for airdrop</dt><dd>1B</dd></div>
-            <div><dt>Burned per Air Node</dt><dd>100K</dd></div>
+        <section className="ab-token">
+          <div className="ab-title"><span>The token</span><h2>$AIR</h2><p>Earned by miners and held by Master Nodes. Every 10,000 AIR held adds 0.10 Mbps, and held AIR accrues passive rewards at up to 50% a year.</p></div>
+          <dl>
+            <div><dd>100B</dd><dt>Capped supply</dt></div>
+            <div><dd>1B</dd><dt>Set aside for airdrop</dt></div>
+            <div><dd>100K</dd><dt>Burned per Air Node</dt></div>
           </dl>
         </section>
       )}
 
-      <section className="ab-section" data-id="faq">
-        <h2>Frequently asked</h2>
-        <div className="ab-faq">
-          {[
-            ['What does it cost?', 'Miners and optional boosts. There are no service or collection fees, and you can collect as often as you like. Normal network fees apply.'],
-            [`How do I get ${CHAIN.stable} rewards?`, `${CHAIN.stable} needs a one-time activation of 25 for the wallet.`],
-            ['Are earnings guaranteed?', 'No. Estimates follow your current speed, and every payout depends on the payout wallet being funded and running.'],
-            ['Is this securing the ledger?', 'No. Mining here is AIRMINER’s reward system. The ledger has its own validators.'],
-          ].map(([q, a_]) => <details key={q}><summary>{q}</summary><p>{a_}</p></details>)}
-        </div>
+      <section className="ab-faq">
+        <div className="ab-title"><span>FAQ</span><h2>Straight answers.</h2></div>
+        <div>{faq.map(([q, a]) => <details key={q}><summary>{q}<Plus size={16} /></summary><p>{a}</p></details>)}</div>
       </section>
+
+      <footer className="ab-end">
+        <Gift size={22} />
+        <h2>Your first miner is free.</h2>
+        <p>Add a wallet with a little {CHAIN.native} for the ledger reserve, claim it, and press Start.</p>
+        <button type="button" className="ab-btn" onClick={() => go('miners')}>Claim your miner<ArrowRight size={16} /></button>
+      </footer>
     </div>
   );
 }
