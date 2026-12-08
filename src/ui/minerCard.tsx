@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Copy, Cpu, Flame, Heart, Pause, Play, Radio, Rocket, Server, Square, Trash2, X, Zap, ArrowUpRight, Maximize2 } from 'lucide-react';
+import { AlertTriangle, Copy, Cpu, Flame, Heart, Pause, Play, Radio, Rocket, Server, Square, Trash2, X, Zap, ArrowUpRight, Maximize2, Activity, Gauge, Info } from 'lucide-react';
 import { CHAIN, IS_LUMA, nodeUrl } from '../chain/config';
 import { ChainClient } from '../chain/client';
 import { HASH_PER_MBPS } from '../chain/speed';
 import { EarningsChart } from './earningsChart';
 import './minerCard.css';
+import './deck.css';
 
 export interface CardContext {
   net: number; walletBoost: number; globalTurbo: number; globalNitro: number; turboBonus: number;
@@ -47,6 +48,7 @@ function stats(m: any, c: CardContext) {
 
 export function MinerCard({ miner: m, ctx, act }: { key?: string; miner: any; ctx: CardContext; act: CardActions }) {
   const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<'core' | 'chart' | 'speed' | 'token'>('core');
   const kind = KIND[m.minerType] || KIND.platform;
   const Icon = kind.icon;
   const s = stats(m, ctx);
@@ -57,70 +59,86 @@ export function MinerCard({ miner: m, ctx, act }: { key?: string; miner: any; ct
     { type: 'rlusd' as const, unit: CHAIN.stable, value: m.accumulatedRlusd || 0, perDay: s.stable * 86400, color: '#60a5fa' },
   ];
   const cap = Math.max(s.potential, m.minerType === 'oracle' ? 150 : 50);
+  const running = m.status === 'active';
 
   return (
-    <div className="glass-card mc" style={{ '--a': kind.a, '--b': kind.b } as any} data-status={m.status}
+    <article className="dk dk-surface dk-node" data-off={!running} style={(running ? { '--a': kind.a, '--b': kind.b } : {}) as any}
       onClick={e => { if (!(e.target as HTMLElement).closest('button,a')) setOpen(true); }}>
-      <div className="mc-head">
-        <div className="mc-core" style={{ '--p': `${(s.live / cap) * 100}%` } as any}><Icon size={22} /></div>
-        <div className="mc-title">
-          <h4>{m.name}{m.isFavorite && <Heart size={12} fill="currentColor" />}</h4>
-          <div className="mc-tags">
-            <span>{kind.label}</span><span>{m.category === 'free' ? 'Free' : 'Paid'}</span>
-            <span className={ctx.feePaid ? 'ok' : 'bad'}>Fee {ctx.feeText}</span>
+      <div className="dk-node-top">
+        <div className="dk-orb" style={{ '--p': `${Math.min(100, (s.live / cap) * 100)}%` } as any}><Icon size={26} /></div>
+        <div className="dk-id">
+          <h4>{m.name}{m.isFavorite && <Heart size={13} fill="currentColor" style={{ display: 'inline', marginLeft: 6, color: '#fb7185' }} />}</h4>
+          <button type="button" onClick={() => setOpen(true)} title="Open full data">
+            <code>{m.nftTokenId ? `${m.nftTokenId.slice(0, 10)}…${m.nftTokenId.slice(-8)}` : 'No NFT recorded'}</code><Maximize2 size={11} />
+          </button>
+          <div className="dk-chips">
+            <span className={running ? 'on' : ''}>{running ? 'Mining' : m.status}</span>
+            <span>{kind.label}</span>
+            <span>{m.category === 'free' ? 'Free' : 'Paid'}</span>
           </div>
-        </div>
-        <div className="mc-ctl">
-          <div>
-            <button title="Start" data-on={m.status === 'active'} onClick={() => act.status('active')}><Play size={12} fill="currentColor" /></button>
-            <button title="Pause" data-on={m.status === 'paused'} onClick={() => act.status('paused')}><Pause size={12} fill="currentColor" /></button>
-            <button title="Stop" data-on={m.status === 'stopped'} onClick={() => act.status('stopped')}><Square size={12} fill="currentColor" /></button>
-          </div>
-          <em>{m.status} · x{m.multiplier.toFixed(1)}</em>
         </div>
       </div>
 
-      <div className="mc-rewards">
-        {rewards.map(r => (
-          <div key={r.unit}>
-            <small>Accumulated {r.unit}</small>
-            <b style={{ color: r.color }}>{fmt(r.value)}</b>
-            <i>+{fmt(r.perDay)} / day</i>
-          </div>
+      <div className="dk-reserve">
+        <div><small>Ready to collect</small><b>{fmt(m.accumulatedXrp)}</b><small>{CHAIN.native}</small></div>
+        <div className="apy"><small>Speed</small><b>{s.live.toFixed(1)}</b><small>Mbps · {(s.live * HASH_PER_MBPS).toFixed(1)} H/s</small></div>
+      </div>
+
+      <div className="dk-seg" role="tablist">
+        {([['core', 'Core', Gauge], ['chart', 'Today', Activity], ['speed', 'Speed', Zap], ['token', 'Info', Info]] as const).map(([id, label, TabIcon]) => (
+          <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}><TabIcon size={12} />{label}</button>
         ))}
       </div>
 
-      <EarningsChart id={m.id} />
-
-      <div>
-        <div className="mc-perf"><span>Performance</span><b>{s.live.toFixed(1)} Mbps · {(s.live * HASH_PER_MBPS).toFixed(1)} H/s</b></div>
-        <div className="mc-bar">{s.parts.map(([n, v, col]) => v > 0 && <span key={n} style={{ width: `${(v / cap) * 100}%`, background: col, opacity: s.live ? 1 : .25 }} />)}</div>
-        <div className="mc-legend">{s.parts.map(([n, v, col]) => <span key={n}><i style={{ background: col }} />{n} +{v.toFixed(1)}</span>)}</div>
-      </div>
-
-      <div className="mc-nft">
-        <code title={m.nftTokenId}>{m.nftTokenId ? `${m.nftTokenId.slice(0, 10)}…${m.nftTokenId.slice(-8)}` : 'No NFT recorded'}</code>
-        <span>{new Date(m.purchaseDate).toLocaleDateString()}</span>
-        <button onClick={() => setOpen(true)}><Maximize2 size={12} /> Full data</button>
-      </div>
-
-      <div className="mc-actions">
-        <div className="mc-row">
-          {rewards.map(r => <button key={r.unit} className="mc-btn" disabled={r.value <= 0 || wait > 0} onClick={() => act.collect(r.type)}>{r.unit}</button>)}
-          <button className="mc-btn solid" disabled={rewards.every(r => r.value <= 0) || wait > 0} onClick={() => act.collect('all')}>{wait > 0 ? clock(wait) : 'Collect all'}</button>
-        </div>
-        {m.minerType !== 'oracle' && (
-          <div className="mc-row">
-            {m.minerType !== 'air-node' && <button className="mc-btn boost" disabled={m.boostLevel >= 10} onClick={act.boost}><Rocket size={12} />{m.boostLevel >= 10 ? 'Max boost' : 'Boost +1'}</button>}
-            <button className="mc-btn turbo" disabled={s.turbo > 0} onClick={act.turbo}><Zap size={12} />{s.turbo ? clock(m.turboUntil - Date.now()) : 'Turbo'}</button>
-            <button className="mc-btn nitro" disabled={s.nitro > 0} onClick={act.nitro}><Flame size={12} />{s.nitro ? clock(m.nitroUntil - Date.now()) : 'Nitro'}</button>
+      <div className="dk-body">
+        {tab === 'core' && (
+          <div className="dk-tiles">
+            {rewards.map(r => (
+              <div key={r.unit} className="dk-tile"><small>{r.unit}</small><b style={{ color: r.color }} title={String(r.value)}>{fmt(r.value)}</b><em>+{fmt(r.perDay)} / day</em></div>
+            ))}
+            <div className="dk-tile"><small>Multiplier</small><b>x{m.multiplier.toFixed(1)}</b><em>boost {m.boostLevel} / 10</em></div>
           </div>
         )}
-        {ctx.feeDue && <button className="mc-btn due" onClick={act.payFee}><AlertTriangle size={12} />Pay service fee</button>}
+        {tab === 'chart' && <EarningsChart id={m.id} height={150} />}
+        {tab === 'speed' && (
+          <div>
+            <div className="mc-bar">{s.parts.map(([n, v, col]) => v > 0 && <span key={n} style={{ width: `${(v / cap) * 100}%`, background: col, opacity: s.live ? 1 : .25 }} />)}</div>
+            <div className="dk-rows">{s.parts.map(([n, v, col]) => <div key={n}><span><i style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 99, marginRight: 8, background: col }} />{n}</span><b>+{v.toFixed(1)} Mbps</b></div>)}</div>
+          </div>
+        )}
+        {tab === 'token' && (
+          <div className="dk-rows">
+            <div><span>Minted</span><b>{m.purchaseDate ? new Date(m.purchaseDate).toLocaleDateString() : '—'}</b></div>
+            <div><span>Service fee</span><b>{ctx.feeText}</b></div>
+            <div><span>Last collected</span><b>{m.lastCollectTime ? new Date(m.lastCollectTime).toLocaleString() : 'Never'}</b></div>
+            <div><span>Favorite</span><button type="button" onClick={act.favorite}><Heart size={15} fill={m.isFavorite ? 'currentColor' : 'none'} /></button></div>
+            <button type="button" className="dk-btn wide" onClick={() => setOpen(true)}><Maximize2 size={12} />Full data, transfer and burn</button>
+          </div>
+        )}
+      </div>
+
+      <div className="dk-foot">
+        <div className="dk-seg" aria-label="Miner state">
+          {([['active', 'Start', Play], ['paused', 'Pause', Pause], ['stopped', 'Stop', Square]] as const).map(([id, label, StateIcon]) => (
+            <button key={id} type="button" aria-pressed={m.status === id} className={m.status === id ? 'on' : ''} onClick={() => act.status(id)}><StateIcon size={11} fill="currentColor" />{label}</button>
+          ))}
+        </div>
+        <button type="button" className="dk-btn go wide" disabled={rewards.every(r => r.value <= 0) || wait > 0} onClick={() => act.collect('all')}>{wait > 0 ? clock(wait) : 'Collect all'}</button>
+        <div className="dk-trio">
+          {rewards.map(r => <button key={r.unit} type="button" className="dk-btn" disabled={r.value <= 0 || wait > 0} onClick={() => act.collect(r.type)}>{r.unit}</button>)}
+        </div>
+        {m.minerType !== 'oracle' && (
+          <div className="dk-trio">
+            {m.minerType !== 'air-node' && <button type="button" className="dk-btn" disabled={m.boostLevel >= 10} onClick={act.boost}><Rocket size={12} />{m.boostLevel >= 10 ? 'Max' : 'Boost'}</button>}
+            <button type="button" className="dk-btn" disabled={s.turbo > 0} onClick={act.turbo}><Zap size={12} />{s.turbo ? clock(m.turboUntil - Date.now()) : 'Turbo'}</button>
+            <button type="button" className="dk-btn" disabled={s.nitro > 0} onClick={act.nitro}><Flame size={12} />{s.nitro ? clock(m.nitroUntil - Date.now()) : 'Nitro'}</button>
+          </div>
+        )}
+        {ctx.feeDue && <button type="button" className="dk-btn warn wide" onClick={act.payFee}><AlertTriangle size={12} />Pay service fee</button>}
       </div>
 
       {open && createPortal(<Detail m={m} ctx={ctx} act={act} s={s} kind={kind} onClose={() => setOpen(false)} />, document.body)}
-    </div>
+    </article>
   );
 }
 

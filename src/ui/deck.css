@@ -91,7 +91,7 @@
 .dk-reserve b{display:block;font-size:36px;font-weight:900;letter-spacing:-.04em;line-height:1.1;font-variant-numeric:tabular-nums}
 .dk-reserve .apy b{color:var(--a);text-align:right}
 .dk-reserve .apy small{text-align:right}
-.dk-node .dk-seg{margin:0 22px}
+.dk-node>.dk-seg{margin:0 22px}
 .dk-body{display:flex;flex-direction:column;gap:12px;padding:16px 22px;min-height:300px}
 .dk-foot{display:flex;flex-direction:column;gap:10px;margin-top:auto;padding:16px 22px 20px;border-top:1px solid rgba(148,163,184,.12);background:rgba(2,6,15,.45)}
 .dk-foot a{display:flex;align-items:center;justify-content:center;gap:6px;font-size:10px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:#64748b}
@@ -134,17 +134,27 @@
   .dk-split,.dk-console{grid-template-columns:minmax(0,1fr)}
   .dk-metrics{grid-template-columns:1fr 1fr}
   .dk-metrics>div:last-child:nth-child(odd){grid-column:1/-1}
-  .dk-node .dk-seg{display:grid;grid-template-columns:repeat(3,1fr)}
-  .dk-orb{width:54px;height:54px}
+  .dk-panel{padding:18px}
+}
+/* Cards size themselves to their own width: phones and 3 or 4 column grids alike. */
+.dk.dk-node{gap:0;container-type:inline-size}
+.dk-node .dk-seg{flex:none}
+.dk-foot .dk-seg button{padding:9px 6px}
+.dk-trio{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
+.dk-trio .dk-btn{padding-left:6px;padding-right:6px}
+@container (max-width:430px){
+  .dk-node-top,.dk-reserve,.dk-body,.dk-foot{padding-left:14px;padding-right:14px}
   .dk-node-top{gap:12px}
+  .dk-orb{width:54px;height:54px}
   .dk-id h4{white-space:normal;font-size:17px;line-height:1.2}
-  .dk-reserve b{font-size:28px;overflow-wrap:anywhere}
+  .dk-reserve{gap:10px}
+  .dk-reserve b{font-size:26px;overflow-wrap:anywhere}
+  .dk-node>.dk-seg{margin:0 14px;display:grid;grid-template-columns:repeat(3,1fr)}
+  .dk-node>.dk-seg:has(>:nth-child(4):last-child){grid-template-columns:repeat(4,1fr)}
+  .dk-node>.dk-seg button{padding:9px 4px;gap:4px}
   .dk-body{min-height:0;gap:10px}
   .dk-body .dk-tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   .dk-body .dk-tile{padding:9px 12px;border-radius:14px}
   .dk-body .dk-tile b{margin-top:2px;font-size:16px}
-  .dk-node-top,.dk-reserve,.dk-body,.dk-foot{padding-left:16px;padding-right:16px}
-  .dk-node .dk-seg{margin:0 16px}
-  .dk-panel{padding:18px}
 }
 @media (prefers-reduced-motion:reduce){.dk *{animation:none!important}}
