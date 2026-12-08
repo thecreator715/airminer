@@ -1,6 +1,7 @@
 /** Reads a wallet's whole story from either ledger, whichever network the app is on. */
 import { Client, dropsToXrp, getBalanceChanges, convertHexToString } from 'xrpl';
 import { LUMA_GENESIS, LUMA_NODES, NetworkId } from './config';
+import { limited, pause } from './rate';
 
 const AIR_ISSUER = 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M';
 const RLUSD_ISSUER = 'rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De';
@@ -165,7 +166,6 @@ function connect(nodes: string[]): Promise<Client> {
   });
 }
 
-const limited = (e: any) => ['tooBusy', 'slowDown'].includes(e?.data?.error) || /rate.?limit|quota/i.test(`${e?.message} ${e?.data?.error_message}`);
 
 /** Runs reads on one connection. Public servers ration reads, so move to another when one says no. */
 async function session<T>(net: NetworkId, work: (ask: (req: any) => Promise<any>) => Promise<T>): Promise<T> {
@@ -186,9 +186,10 @@ async function session<T>(net: NetworkId, work: (ask: (req: any) => Promise<any>
       if (moving) await moving;
       const used = c;
       try { return (await used.request(req) as any).result; } catch (e: any) {
-        if (attempt >= 3 || !(limited(e) || used !== c)) throw e;
+        if (attempt >= 4 || !(limited(e) || used !== c)) throw e;
         await move(used);
-        await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+        // Only wait as long as asked once switching servers has not helped.
+        await (attempt ? pause(e, attempt) : new Promise(r => setTimeout(r, 300)));
       }
     }
   };

@@ -1,7 +1,8 @@
 import { ReactNode, useEffect, useState } from 'react';
 import { Activity, BarChart3, Calculator, Download, LayoutDashboard, RefreshCw, Users } from 'lucide-react';
 import { MasterNodeData, NODE_YIELD_SCALE } from '../types';
-import { days, loadNode, members, NodeHistory } from '../chain/nodeLedger';
+import { cachedNode, days, loadNode, members, NodeHistory } from '../chain/nodeLedger';
+import { limited } from '../chain/rate';
 import { RewardChart } from './rewardChart';
 import './nodeCenter.css';
 
@@ -59,17 +60,20 @@ function Simulator({ node, reserve, memberCount }: { node: MasterNodeData; reser
 
 export function NodeCenter({ node, card, me }: { key?: string; node: MasterNodeData; card: ReactNode; me?: string }) {
   const [tab, setTab] = useState<string>('overview');
-  const [data, setData] = useState<NodeHistory | null>(null);
+  const [data, setData] = useState<NodeHistory | null>(() => cachedNode(node.nodeAddress));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [range, setRange] = useState(30);
   const [page, setPage] = useState(0);
 
-  const load = () => {
+  const load = (force = false) => {
     setBusy(true);
-    loadNode(node.nodeAddress).then(d => { setData(d); setError(''); }, e => setError(e?.message || 'Could not read the ledger.')).finally(() => setBusy(false));
+    // A busy server is not shown: the saved copy stays up and the next pass tries again.
+    loadNode(node.nodeAddress, force).then(d => { setData(d); setError(''); }, e => setError(limited(e) ? '' : e?.message || 'Could not read the ledger.')).finally(() => setBusy(false));
   };
-  useEffect(() => { load(); const t = setInterval(load, 60000); return () => clearInterval(t); }, [node.nodeAddress]);
+  useEffect(() => { setData(cachedNode(node.nodeAddress)); load(); const t = setInterval(() => load(), 60000); return () => clearInterval(t); }, [node.nodeAddress]);
+  // With nothing saved yet, try again soon.
+  useEffect(() => { if (data || busy) return; const t = setTimeout(() => load(), 8000); return () => clearTimeout(t); }, [data, busy]);
 
   const list = data ? members(data.txs) : [];
   const series = data ? days(data, range) : [];
@@ -88,13 +92,13 @@ export function NodeCenter({ node, card, me }: { key?: string; node: MasterNodeD
         <header>
           <div><small>Command center</small><h3>{node.name}</h3></div>
           <span className="nc-live"><i />{busy ? 'Reading ledger…' : data ? `Ledger read ${new Date(data.at).toLocaleTimeString()}` : 'Not read yet'}</span>
-          <button type="button" className="dk-btn" onClick={load} disabled={busy}><RefreshCw size={12} />Refresh</button>
+          <button type="button" className="dk-btn" onClick={() => load(true)} disabled={busy}><RefreshCw size={12} />Refresh</button>
         </header>
         <div className="dk-seg" role="tablist">
           {TABS.map(([id, label, Icon]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}><Icon size={12} />{label}</button>)}
         </div>
         {error && <p className="dk-note">{error}</p>}
-        {!data && tab !== 'sim' ? <p className="nc-note">{busy ? 'Reading the node’s ledger history…' : 'No ledger data yet.'}</p> : <>
+        {!data && tab !== 'sim' ? <p className="nc-note">{error ? 'No ledger data yet.' : 'Reading the node’s ledger history…'}</p> : <>
           {tab === 'overview' && <>
             <div className="nc-kpis">
               <Kpi label="Reserve" value={n0(reserve)} note="AIR on ledger" />

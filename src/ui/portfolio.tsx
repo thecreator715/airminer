@@ -4,6 +4,7 @@ import { Entry, Kind, NETS, Portfolio, Totals, dailyRewards, loadHistory, loadPo
 import { Metrics } from './deck';
 import { COLORS, RewardChart } from './rewardChart';
 import { TransferDialog, TransferMode, assetKey } from './transfer';
+import { keep, limited, remember } from '../chain/rate';
 import './portfolio.css';
 
 const fmt = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: Math.abs(n) >= 1000 ? 2 : 6 });
@@ -15,6 +16,13 @@ const PAGE = 25;
 const merge = (a: Entry[], b: Entry[]) => Array.from(new Map([...a, ...b].map(e => [e.hash, e])).values()).sort((x, y) => y.at - x.at);
 const stored = (key: string, net: NetworkId): any[] => {
   try { const v = JSON.parse(localStorage.getItem(net === 'LUMA' ? `${key}__luma` : key) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+};
+
+const pfKey = (n: NetworkId, who: string) => `airminer_pf_${n}_${who}`;
+const saved = (who: string): Partial<Record<NetworkId, Portfolio>> => {
+  const out: Partial<Record<NetworkId, Portfolio>> = {};
+  for (const n of ['XRPL', 'LUMA'] as NetworkId[]) { const v = who && remember<Portfolio>(pfKey(n, who)); if (v) out[n] = v; }
+  return out;
 };
 
 export type Live = { perDay: Totals; pending: Totals; miners: number; active: number };
@@ -32,7 +40,7 @@ export function PortfolioPage({ address, live }: { address?: string; live: Live 
   const addresses = useMemo(() => Array.from(new Set([address, ...stored('airminer_wallets', 'XRPL').map(w => w.address), ...stored('airminer_wallets', 'LUMA').map(w => w.address)].filter(Boolean))) as string[], [address]);
   const [who, setWho] = useState(address || '');
   const [net, setNet] = useState<NetworkId>(NETWORK);
-  const [data, setData] = useState<Partial<Record<NetworkId, Portfolio>>>({});
+  const [data, setData] = useState<Partial<Record<NetworkId, Portfolio>>>(() => saved(address || ''));
   const [errors, setErrors] = useState<Partial<Record<NetworkId, string>>>({});
   const [kind, setKind] = useState<Kind | 'all'>('all');
   const [sheet, setSheet] = useState(0);
@@ -43,7 +51,7 @@ export function PortfolioPage({ address, live }: { address?: string; live: Live 
   const [round, setRound] = useState(0);
   const [transfer, setTransfer] = useState<{ mode: TransferMode; asset?: string } | null>(null);
   useEffect(() => { if (address) setWho(address); }, [address]);
-  useEffect(() => { setData({}); setErrors({}); setSheet(0); }, [who]);
+  useEffect(() => { setData(saved(who)); setErrors({}); setSheet(0); }, [who]);
   useEffect(() => {
     if (!who) return;
     let alive = true;
@@ -53,6 +61,7 @@ export function PortfolioPage({ address, live }: { address?: string; live: Live 
         await Promise.all((['XRPL', 'LUMA'] as NetworkId[]).map(async n => {
           try {
             const p = await loadPortfolio(n, who, { limit: PAGE, pages: 1 });
+            if (!p.historyError) keep(pfKey(n, who), p);
             if (alive) {
               // A refresh adds what is new and keeps the older pages already read.
               setData(d => {
@@ -63,11 +72,12 @@ export function PortfolioPage({ address, live }: { address?: string; live: Live 
               setErrors(e => ({ ...e, [n]: undefined }));
             }
           } catch (e: any) {
-            if (alive) setErrors(x => ({ ...x, [n]: `Could not read ${n}: ${e?.message || 'no answer'}. Retrying.` }));
+            if (alive && !limited(e)) setErrors(x => ({ ...x, [n]: `Could not read ${n}: ${e?.message || 'no answer'}. Retrying.` }));
           }
         }));
       }
-      if (alive) timer = setTimeout(load, 60000);
+      // Nothing to show at all yet: try again sooner.
+      if (alive) timer = setTimeout(load, saved(who)[net] ? 60000 : 8000);
     };
     load();
     return () => { alive = false; clearTimeout(timer); };
@@ -241,7 +251,7 @@ export function PortfolioPage({ address, live }: { address?: string; live: Live 
               <button type="button" key={k} className={kind === k ? 'on' : ''} onClick={() => { setKind(k); setSheet(0); }}>{k === 'all' ? 'All' : KINDS[k]}</button>
             ))}
           </div>
-          {p.historyError && <p className="dk-note">History is not available right now: {p.historyError}</p>}
+          {p.historyError && !rows.length && <p className="dk-note">{limited({ message: p.historyError }) ? 'Loading history…' : `History is not available right now: ${p.historyError}`}</p>}
           <div className="pf-rows">
             {rows.slice(at * PAGE, (at + 1) * PAGE).map(e => (
               <a key={e.hash} href={link(net, e.hash)} target="_blank" rel="noopener noreferrer">

@@ -1,6 +1,7 @@
 import { Client } from 'xrpl';
 import { CHAIN } from './config';
 import { payoutsReady } from './payout';
+import { limited, pause } from './rate';
 
 // Money sent to the fee wallet is only worth anything if rewards can come back, so refuse it
 // before signing unless a payout server is answering.
@@ -36,12 +37,25 @@ export class ChainClient extends Client {
       };
     }
     const once = this.request.bind(this) as (req: any) => Promise<any>;
-    // Busy public servers refuse reads for a moment; without a retry a wallet looks empty.
+    // A server that refuses a read for being busy is not an error to show anyone: ask another one, then wait.
+    const elsewhere = async (req: any, skip: string) => {
+      for (const other of CHAIN.nodes.filter(n => n !== skip)) {
+        const c = new Client(other, { connectionTimeout: 5000 });
+        try { await c.connect(); return await c.request(req); } catch { /* try the next */ } finally { c.disconnect().catch(() => {}); }
+      }
+      return null;
+    };
     const raw = async (req: any) => {
       for (let attempt = 0; ; attempt++) {
         try { return await once(req); } catch (e: any) {
-          if (attempt >= 3 || !['tooBusy', 'slowDown'].includes(e?.data?.error)) throw e;
-          await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
+          if (attempt >= 4 || !limited(e)) throw e;
+          // A page marker only means something to the server that issued it.
+          if (!attempt && req?.command !== 'submit' && !req?.marker) {
+            const res: any = await elsewhere(req, this.url);
+            // A marker from that server cannot be continued here, so wait instead of taking a partial page.
+            if (res && !res.result?.marker) return res;
+          }
+          await pause(e, attempt);
         }
       }
     };

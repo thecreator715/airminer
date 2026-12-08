@@ -1,14 +1,32 @@
 /** A Master Node's public history, read straight from its account on the ledger. */
 import { getBalanceChanges } from 'xrpl';
 import { ChainClient } from './client';
-import { nodeUrl } from './config';
+import { nodeUrl, storageKey } from './config';
+import { keep, remember } from './rate';
 
 export const AIR_ISSUER = 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M';
 export interface NodeTx { hash: string; at: number; type: string; air: number; other: string }
-export interface NodeHistory { reserve: number; txs: NodeTx[]; partial: boolean; at: number }
+export interface NodeHistory { reserve: number; txs: NodeTx[]; partial: boolean; at: number; ledger?: number }
 export interface Member { address: string; sent: number; received: number; payments: number; first: number; last: number }
 
-export async function loadNode(address: string): Promise<NodeHistory> {
+const key = (address: string) => storageKey(`airminer_node_hist_${address}`);
+export const cachedNode = (address: string) => remember<NodeHistory>(key(address));
+const running = new Map<string, Promise<NodeHistory>>();
+
+/** One read at a time per node, and none at all while the saved copy is under 45 seconds old. */
+export function loadNode(address: string, force = false): Promise<NodeHistory> {
+  const saved = cachedNode(address);
+  if (!force && saved && Date.now() - saved.at < 45000) return Promise.resolve(saved);
+  let job = running.get(address);
+  if (!job) {
+    job = read(address, saved).then(h => { keep(key(address), h); return h; }).finally(() => running.delete(address));
+    running.set(address, job);
+  }
+  return job;
+}
+
+/** After the first full read only transactions newer than the saved ones are asked for. */
+async function read(address: string, saved: NodeHistory | null): Promise<NodeHistory> {
   const client = new ChainClient(nodeUrl());
   await client.connect();
   try {
@@ -16,10 +34,13 @@ export async function loadNode(address: string): Promise<NodeHistory> {
     const reserve = Number(lines.result.lines.find((l: any) => l.currency === 'AIR')?.balance || 0);
     const txs: NodeTx[] = [];
     let marker: unknown;
+    let ledger = saved?.ledger || 0;
+    const since = ledger ? { ledger_index_min: ledger + 1 } : {};
     for (let page = 0; page < 5; page++) {
-      const r: any = await client.request({ command: 'account_tx', account: address, limit: 200, marker } as any);
+      const r: any = await client.request({ command: 'account_tx', account: address, limit: 200, marker, ...since } as any);
       for (const row of r.result.transactions) {
         const tx = row.tx_json || row.tx;
+        ledger = Math.max(ledger, Number(row.ledger_index || tx?.ledger_index) || 0);
         if (!tx || row.meta?.TransactionResult !== 'tesSUCCESS') continue;
         const mine = (getBalanceChanges(row.meta).find(c => c.account === address)?.balances || []) as any[];
         const air = mine.filter(b => b.currency === 'AIR' && b.issuer === AIR_ISSUER).reduce((a, b) => a + Number(b.value), 0);
@@ -28,7 +49,11 @@ export async function loadNode(address: string): Promise<NodeHistory> {
       marker = r.result.marker;
       if (!marker) break;
     }
-    return { reserve, txs: txs.sort((a, b) => b.at - a.at), partial: !!marker, at: Date.now() };
+    // Too much happened since the saved copy to bridge the gap, so the new pages stand alone.
+    const old = marker ? [] : saved?.txs || [];
+    const seen = new Set(txs.map(t => t.hash));
+    const all = [...txs, ...old.filter(t => !seen.has(t.hash))].sort((a, b) => b.at - a.at);
+    return { reserve, txs: all.slice(0, 1000), partial: !!marker || all.length > 1000 || (!!old.length && !!saved?.partial), at: Date.now(), ledger };
   } finally {
     await client.disconnect();
   }
