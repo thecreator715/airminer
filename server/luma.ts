@@ -15,7 +15,7 @@ export const PURCHASE_MEMO = "AIRMINER_PURCHASE";
 const PAYOUT_MEMO = "AIRMINER_PAYOUT";
 const RATE = 0.25625 / 31536000;          // same rate the app displays
 const MAX_MBPS = 100;                     // ceiling per miner, boosts included
-export const PER_MINER_PER_SEC = MAX_MBPS * 0.5 * RATE;
+export const PER_MINER_PER_SEC = MAX_MBPS * 1 * RATE;   // 1 Mbps = 1 hash
 const MAX_WINDOW_S = 7 * 86400;           // unclaimed time counted at most
 const COOLDOWN_MS = 5 * 60 * 1000;
 const FILE = path.join(process.cwd(), "luma-payouts.json");

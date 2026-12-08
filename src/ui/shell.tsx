@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Lock, Radio, Wallet as WalletIcon } from 'lucide-react';
+import { Activity, ArrowLeftRight, Calculator, Coins, Cpu, Download, Globe, Info, LayoutDashboard, Lock, Radio, Server, Settings, Users, Wallet as WalletIcon } from 'lucide-react';
+
+const ICONS: Record<string, React.ElementType> = {
+  dashboard: LayoutDashboard, miners: Cpu, estimates: Calculator, wallets: WalletIcon, swap: ArrowLeftRight, 'purchase-air': Coins,
+  'xrpx-vault': Lock, 'air-nodes': Server, 'master-nodes': Globe, 'global-miners': Users, activity: Activity, about: Info, settings: Settings,
+};
 import { ChainClient } from '../chain/client';
 import { CHAIN, IS_LUMA, NETWORK, NetworkId, displayAddress, nodeUrl, pickNode, rotateNode, setNetwork } from '../chain/config';
 
@@ -80,12 +85,17 @@ export const TopBar: React.FC<{ address?: string; name?: string; onWallet: () =>
 
 export const Hero: React.FC<{ page: string; stats: Stat[] }> = ({ page, stats }) => {
   const [title, sub] = TITLES[page] ?? [page, ''];
+  const Icon = ICONS[page] ?? LayoutDashboard;
   return (
     <section className="hero-panel" key={page}>
-      <div className="min-w-0">
-        <div className="hero-eyebrow" data-keep-chain><Radio size={11} /> {CHAIN.name} · {IS_LUMA ? 'collect LUMA + USD' : 'collect XRP, AIR + RLUSD'}</div>
-        <h1>{title}</h1>
-        <p>{sub}</p>
+      <div className="hero-orb" aria-hidden />
+      <div className="hero-title">
+        <div className="hero-icon" aria-hidden><Icon size={30} /></div>
+        <div className="min-w-0">
+          <div className="hero-eyebrow" data-keep-chain><Radio size={11} /> {CHAIN.name} · {IS_LUMA ? 'collect LUMA + USD' : 'collect XRP, AIR + RLUSD'}</div>
+          <h1>{title}</h1>
+          <p>{sub}</p>
+        </div>
       </div>
       <div className="hero-stats">
         {stats.map(s => (
@@ -160,5 +170,20 @@ export function useChainLabels() {
     });
     mo.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['href', 'title', 'placeholder'] });
     return () => mo.disconnect();
+  }, []);
+}
+
+/** The glow on a card follows the pointer. */
+export function useCardSpotlight() {
+  useEffect(() => {
+    const move = (e: PointerEvent) => {
+      const card = (e.target as Element | null)?.closest?.('.glass-card') as HTMLElement | null;
+      if (!card) return;
+      const r = card.getBoundingClientRect();
+      card.style.setProperty('--mx', `${e.clientX - r.left}px`);
+      card.style.setProperty('--my', `${e.clientY - r.top}px`);
+    };
+    window.addEventListener('pointermove', move, { passive: true });
+    return () => window.removeEventListener('pointermove', move);
   }, []);
 }

@@ -1,5 +1,5 @@
 import io from 'socket.io-client';
-import { walletBoostPerMiner, walletBoostTotal } from './chain/speed';
+import { HASH_PER_MBPS, walletBoostPerMiner, walletBoostTotal } from './chain/speed';
 import { isUsdActive } from './chain/activation';
 import { UsdActivation } from './ui/activation';
 import React, { useState, useEffect, useRef } from 'react';
@@ -72,7 +72,7 @@ import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'rec
 import { cn } from './lib/utils';
 import { CHAIN, IS_LUMA, nodeUrl, storageKey, wireAddress, displayAddress } from './chain/config';
 import { ChainClient } from './chain/client';
-import { TopBar, Hero, XrplOnly, LumaImport, useChainLabels } from './ui/shell';
+import { TopBar, Hero, XrplOnly, LumaImport, useChainLabels, useCardSpotlight } from './ui/shell';
 import { lumaCollect } from './chain/payout';
 import { WalletData, MiningStats, MinerData, Page, ActivityLog, AirBoostState, MasterNodeData, GlobalParticipant } from './types';
 
@@ -179,6 +179,7 @@ const NAV_GROUPS: Record<string, string> = { dashboard: 'Mine', wallets: 'Money'
 
 export default function App() {
   useChainLabels();
+  useCardSpotlight();
   const isFeeEliminatedForWallet = (address?: string, currentMiners: MinerData[] = miners) => {
     if (!address) return false;
     const walletMiners = currentMiners.filter(m => m.walletAddress === address);
@@ -1556,7 +1557,7 @@ export default function App() {
                         const activeMinersCount = miners.filter(m => m.status === 'active').length;
                         const offlineNetworkBonus = activeMinersCount > 0 ? speed / activeMinersCount : 0;
                         const totalSpeed = (miner.minerType === 'oracle' ? 100 : (10 + miner.boostLevel + (miner.turboUntil && miner.turboUntil > Date.now() ? (miner.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (miner.nitroUntil && miner.nitroUntil > Date.now() ? (miner.nitroBonusMbps || 0) : 0) + getWalletBoostPerMiner(prevMiners, miner.walletAddress))) + offlineNetworkBonus;
-                        const hashPower = totalSpeed * 0.5;
+                        const hashPower = totalSpeed * HASH_PER_MBPS;
                         const effectiveMultiplier = miner.minerType === 'oracle' ? 1.0 : miner.multiplier;
                         const reward = (hashPower * elapsed * EARNING_RATE_PER_SEC * effectiveMultiplier);
                         const airReward = IS_LUMA ? 0 : (totalSpeed * elapsed * (100 / 86400));
@@ -1650,7 +1651,7 @@ export default function App() {
                 return { ...miner, status: 'stopped' };
               }
               const totalSpeed = (miner.minerType === 'oracle' ? 100 : (10 + miner.boostLevel + (miner.turboUntil && miner.turboUntil > Date.now() ? (miner.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (miner.nitroUntil && miner.nitroUntil > Date.now() ? (miner.nitroBonusMbps || 0) : 0) + (airBoost.active ? airBoost.bonusMbps : 0) + (nitroBoost.active ? nitroBoost.bonusMbps : 0) + getWalletBoostPerMiner(prevMiners, miner.walletAddress))) + currentNetworkBonus;
-              const hashPower = totalSpeed * 0.5;
+              const hashPower = totalSpeed * HASH_PER_MBPS;
               const effectiveMultiplier = miner.minerType === 'oracle' ? 1.0 : miner.multiplier;
               const reward = (hashPower * EARNING_RATE_PER_SEC * effectiveMultiplier);
               
@@ -5770,10 +5771,10 @@ export default function App() {
       }, 0)
     : 0);
 
-  const fleetHashPower = (activeMiners.length > 0 ? miningStats.currentSpeed * 0.5 : 0) + (activeMiners.length > 0 
+  const fleetHashPower = (activeMiners.length > 0 ? miningStats.currentSpeed * HASH_PER_MBPS : 0) + (activeMiners.length > 0 
     ? activeMiners.reduce((acc, m) => {
         const mSpeed = m.minerType === 'oracle' ? 100 : (10 + m.boostLevel + (m.turboUntil && m.turboUntil > Date.now() ? (m.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (m.nitroUntil && m.nitroUntil > Date.now() ? (m.nitroBonusMbps || 0) : 0) + (airBoost.active ? airBoost.bonusMbps : 0) + (nitroBoost.active ? nitroBoost.bonusMbps : 0) + walletBoost);
-        return acc + mSpeed * 0.5;
+        return acc + mSpeed * HASH_PER_MBPS;
       }, 0)
     : 0); // Fallback for display when no miners are active
   
@@ -8150,7 +8151,7 @@ export default function App() {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 min-w-0 lg:ml-64 p-4 lg:p-8 overflow-y-auto w-full">
+      <main data-page={currentPage} className="flex-1 min-w-0 lg:ml-64 p-4 lg:p-8 overflow-y-auto w-full">
         <TopBar address={activeWallet?.address} name={activeWallet?.name} onWallet={() => setCurrentPage('wallets')} />
         <Hero page={currentPage} stats={[
           { label: 'Balance', value: Number(activeWallet?.balance || 0).toLocaleString(undefined, { maximumFractionDigits: 3 }), unit: CHAIN.native },
@@ -8290,7 +8291,7 @@ export default function App() {
                     </div>
                     {totalTurboBoost > 0 && (
                       <div className="text-[10px] font-bold text-amber-400 animate-pulse mt-1">
-                        +{(totalTurboBoost * 0.5).toFixed(1)} H/s from TURBO
+                        +{(totalTurboBoost * HASH_PER_MBPS).toFixed(1)} H/s from TURBO
                       </div>
                     )}
                   </div>
@@ -9417,7 +9418,7 @@ export default function App() {
                     </div>
                     <div>
                       <div className="text-[10px] font-bold text-blue-400 uppercase tracking-widest">Hashrate Ratio</div>
-                      <div className="text-sm font-black text-white">1 Mbps = 0.5 Hash Power</div>
+                      <div className="text-sm font-black text-white">1 Mbps = 1 Hash Power</div>
                     </div>
                   </div>
                   <div className="w-px h-8 bg-blue-500/20 hidden md:block" />
@@ -9439,7 +9440,7 @@ export default function App() {
                     const currentNetworkBonus = allActiveMinersCount > 0 ? miningStats.currentSpeed / allActiveMinersCount : 0;
                     const xrpPerSec = activeMiners.reduce((acc, m) => {
                       const mSpeed = (m.minerType === 'oracle' ? 100 : (10 + m.boostLevel + (m.turboUntil && m.turboUntil > Date.now() ? (m.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (m.nitroUntil && m.nitroUntil > Date.now() ? (m.nitroBonusMbps || 0) : 0) + (airBoost.active ? airBoost.bonusMbps : 0) + (nitroBoost.active ? nitroBoost.bonusMbps : 0) + walletBoost)) + currentNetworkBonus;
-                      const hashPower = mSpeed * 0.5;
+                      const hashPower = mSpeed * HASH_PER_MBPS;
                       const effectiveMultiplier = m.minerType === 'oracle' ? 1.0 : m.multiplier;
                       return acc + (hashPower * EARNING_RATE_PER_SEC * effectiveMultiplier);
                     }, 0);
@@ -9451,7 +9452,7 @@ export default function App() {
                     const walletActiveMiners = activeMiners.filter(m => m.walletAddress === activeWallet?.address);
                     const walletXrpPerSec = walletActiveMiners.reduce((acc, m) => {
                       const mSpeed = (m.minerType === 'oracle' ? 100 : (10 + m.boostLevel + (m.turboUntil && m.turboUntil > Date.now() ? (m.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (m.nitroUntil && m.nitroUntil > Date.now() ? (m.nitroBonusMbps || 0) : 0) + (airBoost.active ? airBoost.bonusMbps : 0) + (nitroBoost.active ? nitroBoost.bonusMbps : 0) + walletBoost)) + currentNetworkBonus;
-                      const hashPower = mSpeed * 0.5;
+                      const hashPower = mSpeed * HASH_PER_MBPS;
                       const effectiveMultiplier = m.minerType === 'oracle' ? 1.0 : m.multiplier;
                       return acc + (hashPower * EARNING_RATE_PER_SEC * effectiveMultiplier);
                     }, 0);
@@ -10967,7 +10968,7 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="wallets-grid grid grid-cols-1 md:grid-cols-2 gap-6">
                 {wallets.map((wallet, index) => {
                   const walletsToHide = ['MASTER NODE FEE WALLET', 'AIRMINER MAC', 'MASTER NODE WALLET'];
                   if (walletsToHide.includes(wallet.name)) return null;
@@ -11023,7 +11024,7 @@ export default function App() {
                       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-end gap-4 lg:gap-0">
                         <div>
                           <span className="text-xs font-bold text-slate-500 uppercase tracking-widest">Available Balances</span>
-                          <div className="flex flex-col gap-2 mt-2">
+                          <div className="wallet-balances flex flex-col gap-2 mt-2">
                             <div className="text-3xl lg:text-4xl font-black text-white break-all">
                               {wallet.balance} <span className="text-sm font-bold text-slate-500">XRP</span>
                             </div>
@@ -11226,7 +11227,7 @@ export default function App() {
                           Unlike traditional energy-intensive ASIC mining, your hashrate is directly proportional to your network cluster's bandwidth (Mbps) and the hardware you deploy.
                         </p>
                         <div className="p-4 bg-white/5 rounded-xl border border-white/10 font-mono text-[10px] text-blue-300">
-                          Hashrate Ratio = 1:0.5 (1 Mbps = 0.5 Hash Power)<br/>
+                          Hashrate Ratio = 1:1 (1 Mbps = 1 Hash Power)<br/>
                           Variable APY = ~365% (Based on active Hash Power)
                         </div>
                         <p>
@@ -12634,6 +12635,13 @@ export default function App() {
             <p className="text-slate-500 mt-1">Securely manage your XRPX assets.</p>
           </div>
 
+          <div className="glass-card p-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="text-xl font-black text-white">XRPX Vault</h3>
+              <p className="text-sm text-slate-400">The vault is a separate app, shown below.</p>
+            </div>
+            <a href="https://my-google-ai-studio-applet-859357043486.us-west1.run.app/" target="_blank" rel="noreferrer" className="btn-gradient">Open in new tab</a>
+          </div>
           <div className="glass-card min-h-[calc(100vh-12rem)] overflow-hidden rounded-2xl border border-white/10 relative">
             <iframe 
               src="https://my-google-ai-studio-applet-859357043486.us-west1.run.app/" 

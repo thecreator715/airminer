@@ -1,0 +1,124 @@
+/* ===== AURORA design system: glow, gradients and a colour theme per page ===== */
+@property --spin { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+
+main { --p1: 56 189 248; --p2: 99 102 241; --p3: 168 85 247; }
+main[data-page="miners"]        { --p1: 34 211 238;  --p2: 59 130 246;  --p3: 129 140 248; }
+main[data-page="estimates"]     { --p1: 52 211 153;  --p2: 34 211 238;  --p3: 59 130 246; }
+main[data-page="wallets"]       { --p1: 251 191 36;  --p2: 249 115 22;  --p3: 236 72 153; }
+main[data-page="swap"]          { --p1: 232 121 249; --p2: 139 92 246;  --p3: 59 130 246; }
+main[data-page="purchase-air"]  { --p1: 74 222 128;  --p2: 16 185 129;  --p3: 34 211 238; }
+main[data-page="xrpx-vault"]    { --p1: 251 113 133; --p2: 217 70 239;  --p3: 99 102 241; }
+main[data-page="air-nodes"]     { --p1: 45 212 191;  --p2: 14 165 233;  --p3: 99 102 241; }
+main[data-page="master-nodes"]  { --p1: 192 132 252; --p2: 236 72 153;  --p3: 251 146 60; }
+main[data-page="global-miners"] { --p1: 251 146 60;  --p2: 244 63 94;   --p3: 168 85 247; }
+main[data-page="activity"]      { --p1: 96 165 250;  --p2: 34 211 238;  --p3: 45 212 191; }
+main[data-page="about"]         { --p1: 129 140 248; --p2: 217 70 239;  --p3: 251 113 133; }
+main[data-page="settings"]      { --p1: 148 163 184; --p2: 129 140 248; --p3: 34 211 238; }
+html[data-net="LUMA"] main[data-page="dashboard"] { --p1: 192 132 252; --p2: 236 72 153; --p3: 251 146 60; }
+main { --a: var(--p1); --b: var(--p3); --grad: linear-gradient(120deg, rgb(var(--p1)), rgb(var(--p2)) 55%, rgb(var(--p3))); }
+
+/* aurora backdrop with a faint grid */
+main.page-gradient, main {
+  background-color: #05050b;
+  background-image:
+    linear-gradient(rgba(255,255,255,.022) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.022) 1px, transparent 1px),
+    radial-gradient(900px 600px at 92% -10%, rgb(var(--p1) / .24), transparent 62%),
+    radial-gradient(800px 600px at 15% 25%, rgb(var(--p3) / .13), transparent 62%),
+    radial-gradient(900px 700px at 70% 110%, rgb(var(--p2) / .2), transparent 62%);
+  background-size: 44px 44px, 44px 44px, 100% 100%, 100% 100%, 100% 100%;
+  background-attachment: fixed;
+}
+
+/* ---- cards: gradient edge, tinted glass, coloured glow, cursor spotlight ---- */
+main .glass-card {
+  --c: var(--p1); --d: var(--p3);
+  border: 1px solid transparent;
+  background:
+    radial-gradient(420px circle at var(--mx, 100%) var(--my, 0%), rgb(var(--c) / .16), transparent 55%),
+    radial-gradient(300px 200px at 0% 100%, rgb(var(--d) / .09), transparent 70%),
+    linear-gradient(165deg, rgba(28,28,44,.82), rgba(10,10,18,.88));
+  box-shadow: 0 0 0 1px rgb(var(--c) / .08), 0 18px 50px -26px rgb(var(--c) / .6), inset 0 1px 0 rgba(255,255,255,.07);
+  transition: box-shadow .3s, transform .3s;
+}
+main .glass-card::before {
+  content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: linear-gradient(140deg, rgb(var(--c) / .75), rgb(255 255 255 / .06) 35%, rgb(255 255 255 / .04) 65%, rgb(var(--d) / .65));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+}
+main .glass-card:hover { box-shadow: 0 0 0 1px rgb(var(--c) / .25), 0 26px 70px -24px rgb(var(--c) / .85), 0 0 34px -10px rgb(var(--d) / .6), inset 0 1px 0 rgba(255,255,255,.1); }
+/* neighbouring cards take different colours */
+main .grid > .glass-card:nth-child(4n+2) { --c: var(--p2); --d: var(--p1); }
+main .grid > .glass-card:nth-child(4n+3) { --c: var(--p3); --d: var(--p2); }
+main .grid > .glass-card:nth-child(4n+4) { --c: 52 211 153; --d: var(--p1); }
+main .grid > .glass-card:hover { transform: translateY(-3px); }
+main .active-mining-card { box-shadow: 0 0 0 1px rgb(var(--c) / .4), 0 0 44px -12px rgb(var(--c) / .8); }
+
+/* ---- hero ---- */
+main .hero-panel { position: relative; overflow: hidden; border: 1px solid transparent; padding: 2rem;
+  background:
+    linear-gradient(135deg, rgb(var(--p1) / .2), rgb(var(--p2) / .1) 45%, rgb(var(--p3) / .22)) padding-box,
+    linear-gradient(#0b0b16, #0b0b16) padding-box,
+    conic-gradient(from var(--spin), rgb(var(--p1)), rgb(var(--p2) / .15), rgb(var(--p3)), rgb(var(--p2) / .15), rgb(var(--p1))) border-box;
+  box-shadow: 0 30px 90px -40px rgb(var(--p1) / .85), 0 0 60px -30px rgb(var(--p3));
+  animation: edge-spin 9s linear infinite;
+}
+.hero-orb { position: absolute; right: -4rem; top: -6rem; width: 20rem; height: 20rem; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle at 35% 35%, rgb(var(--p1) / .55), rgb(var(--p3) / .25) 45%, transparent 70%); filter: blur(8px); animation: float 8s ease-in-out infinite; }
+.hero-title { display: flex; align-items: center; gap: 1.1rem; position: relative; min-width: 0; }
+.hero-icon { display: grid; place-items: center; width: 4.2rem; height: 4.2rem; flex: none; border-radius: 1.4rem; color: #fff; background: var(--grad);
+  box-shadow: 0 0 40px -4px rgb(var(--p1) / .8), inset 0 1px 0 rgba(255,255,255,.35); }
+main .hero-panel h1 { background: linear-gradient(100deg, #fff 20%, rgb(var(--p1)) 60%, rgb(var(--p3))); -webkit-background-clip: text; background-clip: text; color: transparent; padding-bottom: .1em; }
+main .hero-stats { position: relative; }
+main .hero-stat { background: linear-gradient(160deg, rgb(var(--p1) / .14), rgba(5,5,12,.7)); border-color: rgb(var(--p1) / .3); box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 10px 30px -18px rgb(var(--p1)); }
+main .hero-stat:nth-child(2) { background: linear-gradient(160deg, rgb(var(--p2) / .18), rgba(5,5,12,.7)); border-color: rgb(var(--p2) / .35); }
+main .hero-stat:nth-child(3) { background: linear-gradient(160deg, rgb(var(--p3) / .18), rgba(5,5,12,.7)); border-color: rgb(var(--p3) / .35); }
+
+/* ---- buttons, tabs, inputs ---- */
+main button { transition: filter .2s, transform .2s, box-shadow .2s, background-color .2s; }
+main button:not(:disabled):hover { filter: brightness(1.18); }
+main button:not(:disabled):active { transform: scale(.97); }
+main button.bg-blue-600, main button.bg-blue-500, main button.bg-indigo-600 { background-image: var(--grad); border-color: rgba(255,255,255,.18); color: #fff; box-shadow: 0 12px 30px -12px rgb(var(--p1) / .9); }
+main button.bg-emerald-600, main button.bg-emerald-500 { background-image: linear-gradient(120deg, #10b981, #06b6d4); color: #fff; box-shadow: 0 12px 30px -12px #10b981; }
+main button.bg-amber-600, main button.bg-amber-500, main button.bg-orange-600, main button.bg-orange-500 { background-image: linear-gradient(120deg, #f59e0b, #ef4444); color: #fff; box-shadow: 0 12px 30px -12px #f59e0b; }
+main button.bg-purple-600, main button.bg-purple-500 { background-image: linear-gradient(120deg, #a855f7, #ec4899); color: #fff; box-shadow: 0 12px 30px -12px #a855f7; }
+main input:not([type=checkbox]):not([type=range]), main select, main textarea { border-color: rgb(var(--p1) / .22); }
+
+/* ---- type and inner tiles ---- */
+main h3 { letter-spacing: -.015em; }
+main .glass-card h3.text-xl, main .glass-card h3.text-2xl, main > div h3.text-2xl { background: linear-gradient(100deg, #fff 35%, rgb(var(--p1))); -webkit-background-clip: text; background-clip: text; color: transparent; }
+main .glass-card :is(.text-3xl, .text-4xl).text-white { text-shadow: 0 0 26px rgb(var(--c) / .6); }
+main .glass-card :is(.text-3xl, .text-4xl, .text-2xl):is(.text-blue-400, .text-emerald-400, .text-amber-400, .text-purple-400) { text-shadow: 0 0 24px currentColor; }
+main .glass-card :is(.bg-white\/5, .bg-black\/20, .bg-black\/40, .bg-slate-900\/50, .bg-slate-800\/50) { border-color: rgb(var(--c) / .18); background-image: linear-gradient(160deg, rgb(var(--c) / .09), transparent 70%); }
+main .glass-card :is(.rounded-xl, .rounded-2xl):is(.bg-blue-500\/20, .bg-emerald-500\/20, .bg-purple-500\/20, .bg-amber-500\/20, .bg-cyan-500\/20, .bg-blue-500\/10, .bg-emerald-500\/10, .bg-purple-500\/10, .bg-amber-500\/10) { box-shadow: 0 0 24px -6px currentColor; }
+main tbody tr:hover { background: linear-gradient(90deg, rgb(var(--p1) / .12), transparent); }
+main thead th { color: rgb(var(--p1)); }
+
+/* ---- sidebar and top bar ---- */
+aside.sidebar-gradient, aside { background-image: linear-gradient(180deg, rgb(56 189 248 / .08), transparent 30%, rgb(168 85 247 / .1)); }
+aside .sidebar-item-active { box-shadow: 0 0 28px -8px rgb(var(--a) / .9), inset 3px 0 0 rgb(var(--a)); }
+main .node-pill, main .wallet-chip, main .net-switch { box-shadow: 0 8px 26px -16px rgb(var(--p1)); border-color: rgb(var(--p1) / .28); }
+
+/* ---- dialogs ---- */
+.fixed.inset-0 .glass-card, .fixed.inset-0 > div > .rounded-3xl { box-shadow: 0 0 0 1px rgb(129 140 248 / .35), 0 40px 120px -30px rgb(99 102 241 / .8); }
+
+/* wallet cards: room for the numbers, and numbers never break mid-way */
+main .wallets-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 32rem), 1fr)); }
+main .wallet-balances > div { flex-wrap: wrap; }
+main .wallet-balances .break-all { word-break: normal; overflow-wrap: anywhere; font-size: clamp(1.5rem, 2.2vw, 2.1rem); }
+
+/* ---- motion ---- */
+main > div:not(.topbar):not(.fixed) { animation: fade-in .45s ease both; }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes edge-spin { to { --spin: 360deg; } }
+@keyframes float { 50% { transform: translate(-1.5rem, 1.5rem) scale(1.08); } }
+@media (prefers-reduced-motion: reduce) { main .hero-panel, .hero-orb, main > div { animation: none !important; } }
+@media (max-width: 700px) { main .hero-panel { padding: 1.2rem; } .hero-icon { width: 3rem; height: 3rem; border-radius: 1rem; } }
+
+/* light and blackout themes keep their own surfaces */
+.theme-light main, .theme-light main.page-gradient { background-color: #f6f7fb; }
+.theme-light main .glass-card { background: radial-gradient(420px circle at var(--mx, 100%) var(--my, 0%), rgb(var(--c) / .12), transparent 55%), #fff; }
+.theme-light main .hero-panel { background: linear-gradient(135deg, rgb(var(--p1) / .18), rgb(var(--p3) / .18)) padding-box, linear-gradient(#fff, #fff) padding-box, linear-gradient(120deg, rgb(var(--p1)), rgb(var(--p3))) border-box; }
+.theme-light main .hero-panel h1 { background-image: linear-gradient(100deg, #0f172a 30%, rgb(var(--p2))); }
+.theme-light main .hero-stat { background: rgba(255,255,255,.85); }
+.theme-blackout main, .theme-blackout main.page-gradient { background-image: none; background-color: #000; }

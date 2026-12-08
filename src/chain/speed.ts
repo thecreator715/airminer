@@ -1,6 +1,7 @@
 import type { MinerData } from '../types';
 
 export const AIR_NODE_BOOST_MBPS = 10;
+export const HASH_PER_MBPS = 1;
 
 /** Boost a wallet earns: +10 Mbps per running Air Node, +0.10 Mbps per 10,000 AIR held. */
 export function walletBoostTotal(miners: MinerData[], address: string | undefined, airHeld: number) {
