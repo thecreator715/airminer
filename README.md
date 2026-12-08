@@ -30,3 +30,15 @@ XRPL payments to the fee wallet are refused because no signing seed is stored in
 - `cloud/` is the Cloudflare Worker `airminer-api` (claim records and the online list, D1 database `airminer`). It holds no keys. `npm run test:cloud` checks it.
 - Collecting rewards needs the Node server (`npm run build && npm start`) with `XRPL_PAYOUT_SEED` and/or `LUMA_PAYOUT_SEED` set as secrets on that server. Use a dedicated, funded payout wallet, never an issuer wallet, and never commit a seed.
 - Server payout limits: 100 Mbps per miner, 7 days of unclaimed time, one collection per asset every 5 minutes. On XRPL only wallets that paid for a miner are paid.
+
+## Payouts on Cloudflare (XRPL and LUMA)
+Code: `cloud/payouts/` (rules shared with the Node server in `server/payoutCore.ts`). Worker: `airminer-payouts`.
+
+1. Cloudflare dashboard > Workers & Pages > `airminer-payouts` > Settings > Builds > connect this repository, branch `main`.
+   Deploy command: `npx wrangler deploy -c cloud/payouts/wrangler.jsonc`
+2. Same Worker > Settings > Variables and Secrets > add secrets `XRPL_PAYOUT_SEED` and `LUMA_PAYOUT_SEED`.
+   Never commit a seed. XRPL currently pays from the AIR issuer, which is also the XRPL fee wallet.
+3. Fund each wallet with its native coin, add trust lines (RLUSD and AIR on XRPL, USD on LUMA) and fund those coins.
+4. Check `/api/xrpl/status` and `/api/luma/status` for `"ready": true`.
+
+Daily limits per coin are the `CAP_*` values in `cloud/payouts/wrangler.jsonc`.

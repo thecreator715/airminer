@@ -854,6 +854,16 @@ export default function App() {
         pages++;
       } while (feeMarker && pages < 3);
 
+      for (const old of CHAIN.oldFeeWallets) {
+        try {
+          const past: any = await client.request({ command: 'account_tx', account: old, limit: 400 });
+          past.result.transactions?.forEach((row: any) => {
+            if (row.tx?.Account) potentialParticipants.add(row.tx.Account);
+            if (row.tx?.Destination) potentialParticipants.add(row.tx.Destination);
+          });
+        } catch (e) { console.warn('Old fee wallet scan failed', e); }
+      }
+
       let airMarker: any = undefined;
       let airPages = 0;
       do {
@@ -1224,6 +1234,16 @@ export default function App() {
         }
         pages++;
       } while (feeMarker && pages < 3);
+
+      for (const old of CHAIN.oldFeeWallets) {
+        try {
+          const past: any = await client.request({ command: 'account_tx', account: old, limit: 400 });
+          past.result.transactions?.forEach((row: any) => {
+            if (row.tx?.Account) potentialCreators.add(row.tx.Account);
+            if (row.tx?.Destination) potentialCreators.add(row.tx.Destination);
+          });
+        } catch (e) { console.warn('Old fee wallet scan failed', e); }
+      }
 
       // Also check AIR_ISSUER for potential node creators or major holders
       let airMarker: any = undefined;
@@ -2623,7 +2643,7 @@ export default function App() {
             }
             if (
               tx.TransactionType === 'Payment' &&
-              tx.Destination === FEE_WALLET_ADDRESS &&
+              [FEE_WALLET_ADDRESS, ...CHAIN.oldFeeWallets].includes(tx.Destination) &&
               tx.Amount &&
               typeof tx.Amount === 'string'
             ) {
@@ -3751,10 +3771,12 @@ export default function App() {
       if (amount * net < 0.000001) continue;
       try {
         if (!trust) throw new Error(`set the ${asset} trustline first`);
-        const r = await serverCollect(address, asset, amount * net);
+        const r = await serverCollect(wallets[index].seed, asset, amount * net);
         hash = r.hash;
         done.push(`${r.paid.toFixed(6)} ${asset}`);
-        setMiners(prev => prev.map(m => ids.has(m.id) ? { ...m, [miner]: 0, lastCollectTime: Date.now() } : m));
+        // The server may pay only part (earning limits); keep the rest as pending.
+        const left = 1 - Math.min(1, (r.paid + 0.000001) / (amount * net));
+        setMiners(prev => prev.map((m: any) => ids.has(m.id) ? { ...m, [miner]: (m[miner] || 0) * left, lastCollectTime: Date.now() } : m));
         setWallets(prev => prev.map((w: any, i) => i !== index ? w : { ...w, [total]: (w[total] || 0) + r.paid }));
       } catch (e: any) {
         failed.push(`${asset}: ${e.message}`);

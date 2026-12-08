@@ -1,0 +1,272 @@
+/**
+ * Payout rules for XRPL and LUMA, shared by the Node server and the Cloudflare Worker.
+ * The signing key lives only in the server's secrets. A browser amount is only ever a ceiling:
+ * the most a wallet can have earned is worked out from the ledger.
+ */
+import { Client, Wallet, xrpToDrops, dropsToXrp, convertStringToHex, isValidClassicAddress } from "xrpl";
+import { verify, deriveAddress } from "ripple-keypairs";
+
+export const GENESIS = "rrsJ6WLyS4rUYJPfiT6gEnH8VbBz37VbMC";
+export const XRPL_FEE_WALLET = "rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M";
+/** Fee wallet before the switch; what was paid to it still counts. */
+export const XRPL_OLD_FEE_WALLET = "rKxBBMmY969Ph1y63ddVfYyN7xmxwDfVq6";
+const AIR_ISSUER = "rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M";
+const RLUSD_ISSUER = "rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De";
+const RLUSD = "524C555344000000000000000000000000000000";
+export const MINER_PRICE = 10;
+export const ACTIVATION_FEE = 25;
+export const PURCHASE_MEMO = "AIRMINER_PURCHASE";
+const PAYOUT_MEMO = "AIRMINER_PAYOUT";
+const RATE = 0.25625 / 31536000;          // same rate the app displays
+const MAX_MBPS = 100;                     // ceiling per miner, boosts included
+export const PER_MINER_PER_SEC = MAX_MBPS * 1 * RATE;   // 1 Mbps = 1 hash
+const AIR_PER_MINER_PER_SEC = MAX_MBPS * (100 / 86400);
+const MAX_WINDOW_S = 7 * 86400;           // unclaimed time counted at most
+const COOLDOWN_MS = 5 * 60 * 1000;
+const SIGNATURE_MS = 4 * 60 * 1000;       // shorter than the cooldown, so a request cannot be replayed
+
+export const collectMessage = (network: string, address: string, asset: string, amount: number, ts: number) =>
+  `airminer-collect|${network}|${address}|${asset}|${amount}|${ts}`;
+
+const memo = (name: string) => convertStringToHex(name).toUpperCase();
+const hasMemo = (tx: any, name: string) => !!tx.Memos?.some((m: any) => m.Memo?.MemoType?.toUpperCase() === memo(name));
+const ok = (row: any) => row.meta?.TransactionResult === "tesSUCCESS";
+const txOf = (row: any) => row.tx_json || row.tx;
+const delivered = (row: any) => row.meta?.delivered_amount ?? txOf(row)?.Amount ?? txOf(row)?.DeliverMax;
+const when = (tx: any) => (tx.date ? (tx.date + 946684800) * 1000 : Infinity);
+
+/** LUMA: one free miner, plus one per MINER_PRICE paid with the purchase memo. */
+export function entitlement(txs: any[], address: string) {
+  let paid = 0;
+  let since = Infinity;
+  for (const row of txs) {
+    const tx = txOf(row);
+    if (!tx || !ok(row)) continue;
+    if (tx.TransactionType === "NFTokenMint" && tx.Account === address) since = Math.min(since, when(tx));
+    if (tx.TransactionType !== "Payment" || tx.Account !== address || tx.Destination !== GENESIS || !hasMemo(tx, PURCHASE_MEMO)) continue;
+    if (typeof delivered(row) === "string") paid += Number(dropsToXrp(delivered(row)));
+  }
+  return { miners: 1 + Math.floor((paid + 1e-9) / MINER_PRICE), since };
+}
+
+/** XRPL is real money, so no free-miner payout: one miner per 10 XRP paid to the fee wallet. */
+export function xrplEntitlement(txs: any[], address: string) {
+  let miners = 0;
+  let since = Infinity;
+  for (const row of txs) {
+    const tx = txOf(row);
+    if (!tx || !ok(row) || tx.TransactionType !== "Payment" || tx.Account !== address) continue;
+    // The current fee wallet is also the AIR issuer, so only tagged purchases to it count.
+    if (!(tx.Destination === XRPL_OLD_FEE_WALLET || (tx.Destination === XRPL_FEE_WALLET && hasMemo(tx, PURCHASE_MEMO)))) continue;
+    if (hasMemo(tx, "AIRMINER_USD_ACTIVATE") || hasMemo(tx, "COLLECTION_FEE")) continue;
+    if (typeof delivered(row) !== "string") continue;
+    const n = Math.floor(Number(dropsToXrp(delivered(row))) / MINER_PRICE);
+    if (n < 1) continue;
+    miners += n;
+    since = Math.min(since, when(tx));
+  }
+  return { miners, since };
+}
+
+/** USD/RLUSD rewards need a one-time activation payment from the wallet. */
+export function usdActivated(txs: any[], address: string, feeWallets: string[] = [GENESIS]) {
+  return txs.some((row) => {
+    const tx = txOf(row);
+    const amount = delivered(row);
+    return ok(row) && tx?.TransactionType === "Payment" && tx.Account === address && feeWallets.includes(tx.Destination)
+      && hasMemo(tx, "AIRMINER_USD_ACTIVATE") && typeof amount === "string" && Number(dropsToXrp(amount)) >= ACTIVATION_FEE;
+  });
+}
+
+export function maxPayable(miners: number, fromMs: number, nowMs: number) {
+  const seconds = Math.min(MAX_WINDOW_S, Math.max(0, (nowMs - fromMs) / 1000));
+  return miners * PER_MINER_PER_SEC * seconds;
+}
+
+export interface Chain {
+  id: "luma" | "xrpl"; network: "LUMA" | "XRPL"; seedVar: string; nodes: string[]; feeWallets: string[]; blocked: string[];
+  native: string; stable: string; stableAmount: { currency: string; issuer: string }; extra?: string;
+  entitlement: (txs: any[], address: string) => { miners: number; since: number };
+}
+
+export function chains(env: Record<string, any>): Record<"luma" | "xrpl", Chain> {
+  return {
+    luma: {
+      id: "luma", network: "LUMA", seedVar: "LUMA_PAYOUT_SEED", feeWallets: [GENESIS], blocked: [GENESIS],
+      nodes: env.LUMA_NODES?.split(",") ?? ["wss://luma-node.aixalpha.workers.dev", "wss://node.starsky-luma.org", "wss://node.lumanetwork.org"],
+      native: "LUMA", stable: "USD", stableAmount: { currency: "USD", issuer: GENESIS }, entitlement,
+    },
+    xrpl: {
+      id: "xrpl", network: "XRPL", seedVar: "XRPL_PAYOUT_SEED", feeWallets: [XRPL_FEE_WALLET, XRPL_OLD_FEE_WALLET], blocked: [RLUSD_ISSUER],
+      nodes: env.XRPL_NODES?.split(",") ?? ["wss://xrplcluster.com", "wss://s1.ripple.com", "wss://s2.ripple.com"],
+      native: "XRP", stable: "RLUSD", stableAmount: { currency: RLUSD, issuer: RLUSD_ISSUER }, extra: "AIR",
+      entitlement: xrplEntitlement,
+    },
+  };
+}
+
+/** What has been paid. `upto` is how far the wallet's earning time has been used up. */
+export interface Paid { last: number; upto: number; pending?: { hash: string; lls: number; before: Paid | null } }
+export interface Store {
+  lock(chain: string): Promise<boolean>;
+  unlock(chain: string): Promise<void>;
+  get(key: string, asset: string): Promise<Paid | null>;
+  set(key: string, asset: string, value: Paid | null): Promise<void>;
+  spent(chain: string, asset: string, since: number): Promise<number>;
+  log(entry: { chain: string; asset: string; amount: number; address: string; hash: string; at: number }): Promise<void>;
+  unlog(hash: string): Promise<void>;
+}
+
+async function connect(nodes: string[]) {
+  let last: unknown;
+  for (const url of nodes) {
+    const c = new Client(url, { connectionTimeout: 7000 });
+    try { await c.connect(); return c; } catch (e) { last = e; }
+  }
+  throw new Error(`No node reachable: ${(last as Error)?.message}`);
+}
+
+async function history(c: Client, account: string) {
+  const out: any[] = [];
+  let marker: unknown;
+  for (let page = 0; page < 10; page++) {
+    const r: any = await c.request({ command: "account_tx", account, limit: 200, marker } as any);
+    out.push(...(r.result.transactions || []));
+    marker = r.result.marker;
+    if (!marker) break;
+  }
+  return out;
+}
+
+/** Settles a payment whose outcome was never seen. Returns the record to carry on from, or "wait". */
+async function settle(c: Client, store: Store, key: string, asset: string, record: Paid | null): Promise<Paid | null | "wait"> {
+  const p = record?.pending;
+  if (!record || !p) return record;
+  // Read the ledger height first: a payment absent after this point can no longer be included.
+  const server: any = await c.request({ command: "ledger", ledger_index: "validated" } as any);
+  const height = Number(server.result.ledger_index ?? server.result.ledger?.ledger_index);
+  let found: any = null;
+  try {
+    found = (await c.request({ command: "tx", transaction: p.hash } as any) as any).result;
+  } catch (e: any) {
+    if (e?.data?.error !== "txnNotFound") throw e;
+  }
+  if (found?.validated && found.meta?.TransactionResult === "tesSUCCESS") {
+    const settled = { last: record.last, upto: record.upto };
+    await store.set(key, asset, settled);
+    return settled;
+  }
+  if (found?.validated || (!found && height > p.lls)) {
+    await store.set(key, asset, p.before);
+    await store.unlog(p.hash);
+    return p.before;
+  }
+  return "wait";
+}
+
+const payerOf = (chain: Chain, seed?: string) => {
+  try {
+    const w = seed ? Wallet.fromSeed(seed.trim()) : null;
+    // A stable-coin issuer would mint new money when paying. (The XRPL payer is the AIR issuer by choice;
+    // AIR it sends is newly issued, limited by CAP_AIR.)
+    return w && !chain.blocked.includes(w.address) ? w : null;
+  } catch { return null; }
+};
+
+/** Ready only when the payout wallet is set and actually funded. */
+export async function status(chain: Chain, seed?: string) {
+  const payer = payerOf(chain, seed);
+  const out = { ready: false, stableReady: false, address: payer?.address ?? null };
+  if (!payer) return out;
+  let c: Client | null = null;
+  try {
+    c = await connect(chain.nodes);
+    const info: any = await c.request({ command: "account_info", account: payer.address } as any);
+    out.ready = Number(dropsToXrp(info.result.account_data.Balance)) > 1.5;
+    const lines: any = await c.request({ command: "account_lines", account: payer.address, peer: chain.stableAmount.issuer } as any);
+    out.stableReady = out.ready && lines.result.lines.some((l: any) => l.currency === chain.stableAmount.currency && Number(l.balance) > 0);
+  } catch (e) {
+    console.warn(`${chain.id} status:`, (e as Error).message);
+  } finally {
+    c?.disconnect().catch(() => {});
+  }
+  return out;
+}
+
+export async function collect(chain: Chain, env: Record<string, any>, store: Store, body: any): Promise<[number, any]> {
+  const { address, asset, amount, ts, publicKey, signature } = body || {};
+  const assets = [chain.native, chain.stable, ...(chain.extra ? [chain.extra] : [])];
+  if (typeof address !== "string" || !isValidClassicAddress(address)) return [400, { error: "Invalid address" }];
+  if (!assets.includes(asset)) return [400, { error: `Only ${assets.join(", ")} can be collected here` }];
+  const requested = Number(amount);
+  if (!Number.isFinite(requested) || requested <= 0) return [400, { error: "Invalid amount" }];
+  if (!(Math.abs(Date.now() - Number(ts)) < SIGNATURE_MS)) return [400, { error: "Request expired. Check this device's clock." }];
+  let signed = false;
+  try {
+    signed = deriveAddress(publicKey) === address
+      && verify(convertStringToHex(collectMessage(chain.network, address, asset, requested, ts)), signature, publicKey);
+  } catch { /* malformed key or signature */ }
+  if (!signed) return [403, { error: "Signature does not match this wallet" }];
+  const payer = payerOf(chain, env[chain.seedVar]);
+  if (!payer) return [503, { error: `Payouts are not switched on for ${chain.network} yet.` }];
+  // One payout at a time per chain, so two never race for the same account sequence.
+  if (!(await store.lock(chain.id))) return [409, { error: "Another payout is being sent. Try again in a minute." }];
+  let c: Client | null = null;
+  try {
+    c = await connect(chain.nodes);
+    const key = `${chain.id}:${address}`;
+    const now = Date.now();
+    const before = await settle(c, store, key, asset, await store.get(key, asset));
+    if (before === "wait") return [409, { error: "Your last payout is still confirming. Try again shortly." }];
+    if (before && now - before.last < COOLDOWN_MS) return [429, { error: "Collected recently. Wait 5 minutes." }];
+
+    const txs = await history(c, address);
+    const { miners, since } = chain.entitlement(txs, address);
+    if (!Number.isFinite(since)) return [403, { error: "No paid or minted miner was found for this wallet." }];
+    const from = Math.max(before?.upto ?? since, now - MAX_WINDOW_S * 1000);
+    let max = maxPayable(miners, from, now);
+    if (asset === chain.extra) max *= AIR_PER_MINER_PER_SEC / PER_MINER_PER_SEC;
+    if (asset === chain.stable) {
+      if (!usdActivated(txs, address, chain.feeWallets)) return [403, { error: `Activate ${chain.stable} first (one-time ${ACTIVATION_FEE} ${chain.native}).` }];
+      const r: any = await c.request({ command: "amm_info", asset: { currency: "XRP" }, asset2: chain.stableAmount } as any).catch(() => null);
+      const price = r ? Number(r.result.amm.amount2.value) / Number(dropsToXrp(r.result.amm.amount)) : 0;
+      if (!(price > 0 && Number.isFinite(price))) return [503, { error: "No price available right now." }];
+      max *= price;
+    }
+    const cap = Number(env[`CAP_${asset}`]);
+    const left = cap > 0 ? cap - (await store.spent(chain.id, asset, now - 86400000)) : Infinity;
+    const pay = Math.floor(Math.min(requested, max, left) * 1e6) / 1e6;
+    if (pay < 0.000001) return [400, { error: left < 0.000001 ? `Today's ${asset} payout limit is reached. Try again tomorrow.` : "Nothing to collect yet." }];
+
+    const tx = await c.autofill({
+      TransactionType: "Payment",
+      Account: payer.address,
+      Destination: address,
+      Amount: asset === chain.native ? xrpToDrops(pay.toFixed(6))
+        : { ...(asset === chain.stable ? chain.stableAmount : { currency: "AIR", issuer: AIR_ISSUER }), value: pay.toFixed(6) },
+      Memos: [{ Memo: { MemoType: convertStringToHex(PAYOUT_MEMO), MemoData: convertStringToHex(asset) } }],
+    } as any);
+    const blob = payer.sign(tx);
+
+    // Record before submitting: if the outcome is unknown we must not pay twice.
+    // Only the share of earning time that was paid for is used up.
+    const spent = { last: now, upto: Math.round(from + (now - from) * Math.min(1, pay / max)) };
+    await store.set(key, asset, { ...spent, pending: { hash: blob.hash, lls: Number(tx.LastLedgerSequence), before } });
+    await store.log({ chain: chain.id, asset, amount: pay, address, hash: blob.hash, at: now });
+    const done: any = await c.submitAndWait(blob.tx_blob);
+    const result = done.result.meta?.TransactionResult;
+    if (result !== "tesSUCCESS") {
+      await store.set(key, asset, before);
+      await store.unlog(blob.hash);
+      return [502, { error: `Payout failed: ${result}` }];
+    }
+    await store.set(key, asset, spent);
+    return [200, { paid: pay, hash: blob.hash }];
+  } catch (e: any) {
+    console.error(`${chain.id} collect failed:`, e);
+    return [502, { error: e?.message || "Payout failed" }];
+  } finally {
+    await store.unlock(chain.id);
+    c?.disconnect().catch(() => {});
+  }
+}

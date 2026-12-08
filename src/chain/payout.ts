@@ -1,23 +1,31 @@
 import { API } from './claims';
-import { IS_LUMA } from './config';
+import { CHAIN, IS_LUMA } from './config';
+import { Wallet, convertStringToHex } from 'xrpl';
+import { sign } from 'ripple-keypairs';
 
-const BASE = `${API}/api/${IS_LUMA ? 'luma' : 'xrpl'}`;
+const BASE = `${(import.meta.env.VITE_PAYOUTS as string | undefined) || API}/api/${IS_LUMA ? 'luma' : 'xrpl'}`;
 
-/** True only when a payout server with a funded key is answering. */
-export async function payoutsReady(): Promise<boolean> {
+/** True only when a payout server with a funded wallet is answering. */
+export async function payoutsReady(stable = false): Promise<boolean> {
   try {
-    const res = await fetch(`${BASE}/status`, { signal: AbortSignal.timeout(6000) });
-    return res.ok && (await res.json()).ready === true;
+    const res = await fetch(`${BASE}/status`, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return (stable ? data.stableReady : data.ready) === true;
   } catch { return false; }
 }
 
-export async function serverCollect(address: string, asset: string, amount: number): Promise<{ paid: number; hash: string }> {
+/** The request is signed by the collecting wallet, so nobody else can collect (or use up) its rewards. */
+export async function serverCollect(seed: string, asset: string, amount: number): Promise<{ paid: number; hash: string }> {
+  const wallet = Wallet.fromSeed(seed);
+  const ts = Date.now();
+  const signature = sign(convertStringToHex(`airminer-collect|${CHAIN.id}|${wallet.address}|${asset}|${amount}|${ts}`), wallet.privateKey);
   let res: Response;
   try {
     res = await fetch(`${BASE}/collect`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ address, asset, amount }),
+      body: JSON.stringify({ address: wallet.address, asset, amount, ts, publicKey: wallet.publicKey, signature }),
     });
   } catch {
     throw new Error('Payout server is not reachable.');

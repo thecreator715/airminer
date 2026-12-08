@@ -1,0 +1,11 @@
+{
+  "name": "airminer-payouts",
+  "main": "worker.ts",
+  "compatibility_date": "2026-07-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": true,
+  // Seeds are NOT here. Add XRPL_PAYOUT_SEED and LUMA_PAYOUT_SEED as secrets in the dashboard.
+  "d1_databases": [{ "binding": "DB", "database_name": "airminer", "database_id": "6faf0a56-0ea9-4014-9355-3d922423d82b" }],
+  // Most that can leave each payout wallet in 24 hours, per coin.
+  "vars": { "CAP_XRP": "5", "CAP_RLUSD": "5", "CAP_AIR": "200000", "CAP_LUMA": "100", "CAP_USD": "25" }
+}

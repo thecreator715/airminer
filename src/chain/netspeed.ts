@@ -21,12 +21,19 @@ async function download(bytes: number) {
   return { rate: (size * 8) / 1e6 / seconds, seconds };
 }
 
+export let measuredAt = 0;
+/** Recent measurements, oldest first. */
+export const samples: number[] = [];
+
 export function measureSpeed(): Promise<number> {
   running ??= (async () => {
     try {
       let r = await download(2_000_000);
-      if (r.seconds < 1) r = await download(Math.min(25_000_000, Math.round(r.rate * 125_000 * 2))); // fast line: use a longer sample
+      if (r.seconds < 0.5) r = await download(Math.min(8_000_000, Math.round(r.rate * 125_000))); // fast line: use a longer sample
       mbps = Math.round(r.rate * 10) / 10;
+      measuredAt = Date.now();
+      samples.push(mbps);
+      if (samples.length > 40) samples.shift();
       try { localStorage.setItem(KEY, String(mbps)); } catch { /* not saved */ }
     } catch (e) {
       console.warn('Speed test failed', e);
@@ -36,4 +43,14 @@ export function measureSpeed(): Promise<number> {
     return internetMbps();
   })();
   return running;
+}
+
+export const LIVE_SECONDS = 20;
+let timer: ReturnType<typeof setInterval> | undefined;
+export const isLive = () => !!timer;
+/** Keeps measuring while the page is visible. */
+export function setLive(on: boolean) {
+  clearInterval(timer);
+  timer = on ? setInterval(() => { if (!document.hidden) measureSpeed(); }, LIVE_SECONDS * 1000) : undefined;
+  if (on) measureSpeed();
 }

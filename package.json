@@ -9,7 +9,7 @@
     "start": "node dist/server.cjs",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test:cloud": "node cloud/test.mjs"
+    "test:cloud": "node cloud/test.mjs && node cloud/payouts/test.mjs"
   },
   "dependencies": {
     "@google/genai": "^1.29.0",

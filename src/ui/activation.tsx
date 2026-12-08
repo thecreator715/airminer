@@ -9,7 +9,7 @@ export function UsdActivation({ address, seed }: { address?: string; seed?: stri
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
-  useEffect(() => { payoutsReady().then(setReady); }, []);
+  useEffect(() => { payoutsReady(true).then(setReady); }, []);
   const UNAVAILABLE = !ready;
 
   useEffect(() => {

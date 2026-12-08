@@ -34,7 +34,7 @@ export async function checkActivation(address: string): Promise<boolean> {
         const tx = row.tx_json || row.tx;
         const amount = row.meta?.delivered_amount ?? tx?.Amount;
         return row.meta?.TransactionResult === 'tesSUCCESS' && tx?.TransactionType === 'Payment'
-          && tx.Account === account && tx.Destination === CHAIN.feeWallet
+          && tx.Account === account && [CHAIN.feeWallet, ...CHAIN.oldFeeWallets].includes(tx.Destination)
           && tx.Memos?.some((m: any) => m.Memo?.MemoType?.toUpperCase() === MEMO.toUpperCase())
           && typeof amount === 'string' && Number(dropsToXrp(amount)) >= ACTIVATION_FEE;
       });
