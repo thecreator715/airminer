@@ -21,6 +21,15 @@ const d1 = (DB: any): Store => {
     },
     spent: async (c, a, since) => (await q("SELECT COALESCE(SUM(amount), 0) AS n FROM payout_log WHERE chain = ? AND asset = ? AND at >= ?", c, a, since).first()).n,
     log: async (e) => { await q("INSERT INTO payout_log (chain, asset, amount, address, hash, at) VALUES (?, ?, ?, ?, ?, ?)", e.chain, e.asset, e.amount, e.address, e.hash, e.at).run(); },
+    grant: async (c, address) => {
+      try {
+        const r: any = await q("SELECT miners, since, blocked FROM grants WHERE network = ? AND address = ?", c.toUpperCase(), address).first();
+        return r ? { miners: r.miners, since: r.since, blocked: !!r.blocked } : null;
+      } catch (e: any) {
+        if (String(e?.message).includes("no such table")) return null;
+        throw e;
+      }
+    },
     unlog: async (hash) => { await q("DELETE FROM payout_log WHERE hash = ?", hash).run(); },
   };
 };

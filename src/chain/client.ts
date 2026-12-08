@@ -16,7 +16,18 @@ async function refuseUndeliverable(tx: any) {
  */
 export class ChainClient extends Client {
   constructor(url: string, opts?: ConstructorParameters<typeof Client>[1]) {
-    super(url, opts);
+    super(url, { connectionTimeout: 8000, ...opts });
+    const open = this.connect.bind(this);
+    this.connect = async () => {
+      // Each app action makes its own client, so one dead node would otherwise break that action.
+      const urls = [url, ...CHAIN.nodes.filter(n => n !== url)];
+      for (let i = 0; ; i++) {
+        (this as any).connection.url = urls[i];
+        try { return await open(); } catch (e) {
+          if (i >= urls.length - 1) throw e;
+        }
+      }
+    };
     for (const name of ['autofill', 'submit', 'submitAndWait'] as const) {
       const original = (this as any)[name].bind(this);
       (this as any)[name] = async (tx: any, ...rest: any[]) => {

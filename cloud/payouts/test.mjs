@@ -55,7 +55,6 @@ try {
   assert.equal(body.paid, 0.01);
   assert.equal(submitted.all.at(-1).Destination, user.address);
   assert.equal(submitted.all.at(-1).Amount, '10000');
-  assert.equal((await collect(user, 0.01))[0], 429, 'cooldown');
   assert.equal((await collect(other, 5))[1].paid, 0.01, 'daily cap trims the payment');
   const again = await collect(stuck, 0.01);
   assert.match(again[1].error, /limit is reached/, 'lost payment is settled, then the normal rules apply: ' + JSON.stringify(again));

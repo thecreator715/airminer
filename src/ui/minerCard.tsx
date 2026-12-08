@@ -24,7 +24,7 @@ const KIND: Record<string, { label: string; icon: typeof Cpu; a: string; b: stri
   'air-node': { label: 'Air Node', icon: Server, a: '#10b981', b: '#38bdf8' },
   platform: { label: 'Platform Miner', icon: Cpu, a: '#3b82f6', b: '#818cf8' },
 };
-const COOLDOWN = 5 * 60 * 1000;
+const COOLDOWN = 0; // collect as often as you like
 const clock = (ms: number) => [ms / 3600000, (ms % 3600000) / 60000, (ms % 60000) / 1000].map(n => String(Math.floor(n)).padStart(2, '0')).join(':');
 const fmt = (n: number) => n >= 1000 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n.toFixed(6);
 

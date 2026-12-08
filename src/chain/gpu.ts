@@ -59,6 +59,17 @@ export const gpuSupported = () => !!(navigator as any).gpu;
 /** Bonus added to fleet speed right now. Zero unless the GPU is really working. */
 export const gpuMbps = () => (gpu.running ? Math.min(GPU_MAX_BONUS, Math.round(gpu.rate / 1e5) / 10) : 0);
 
+export interface GpuTotals { hashes: number; ms: number; sessions: number; peak: number; last: number }
+const TOTALS = 'airminer_gpu_totals';
+export function gpuTotals(): GpuTotals {
+  const zero = { hashes: 0, ms: 0, sessions: 0, peak: 0, last: 0 };
+  try { return { ...zero, ...JSON.parse(localStorage.getItem(TOTALS) || '{}') }; } catch { return zero; }
+}
+function track(hashes: number, ms: number, rate: number, started = false) {
+  const t = gpuTotals();
+  try { localStorage.setItem(TOTALS, JSON.stringify({ hashes: t.hashes + hashes, ms: t.ms + ms, sessions: t.sessions + (started ? 1 : 0), peak: Math.max(t.peak, rate), last: Date.now() })); } catch { /* not saved */ }
+}
+
 let run = 0;
 export function stopGpu() {
   run++;
@@ -104,6 +115,7 @@ export async function startGpu() {
     for (let i = 0; i < 8; i++) if (got[i] !== expected.getUint32(i * 4)) throw new Error('The GPU failed the hashing self-test.');
     if (mine !== run) return;
     Object.assign(gpu, { starting: false, running: true, verified: true, since: Date.now(), hashes: 0, peak: 0, best: 0xffffffff, samples: [] });
+    track(0, 0, 0, true);
     emit();
 
     let nonce = 0;
@@ -135,6 +147,7 @@ export async function startGpu() {
         gpu.peak = Math.max(gpu.peak, gpu.rate);
         gpu.samples.push(gpu.rate);
         if (gpu.samples.length > 60) gpu.samples.shift();
+        track(windowHashes, elapsed, gpu.rate);
         windowHashes = 0; windowStart = performance.now();
         emit();
       }

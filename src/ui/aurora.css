@@ -122,3 +122,15 @@ main > div:not(.topbar):not(.fixed) { animation: fade-in .45s ease both; }
 .theme-light main .hero-panel h1 { background-image: linear-gradient(100deg, #0f172a 30%, rgb(var(--p2))); }
 .theme-light main .hero-stat { background: rgba(255,255,255,.85); }
 .theme-blackout main, .theme-blackout main.page-gradient { background-image: none; background-color: #000; }
+
+/* Phones: network, chain switch and wallet on one line. */
+@media (max-width:640px){
+  .topbar{flex-wrap:nowrap!important;gap:6px!important;min-width:0}
+  .topbar .node-pill{min-width:0;padding:7px 9px!important;gap:6px!important;font-size:10px!important;white-space:nowrap;overflow:hidden}
+  .topbar .node-pill span:not(.dot){display:none}
+  .topbar .node-pill b{margin-left:0;overflow:hidden;text-overflow:ellipsis}
+  .topbar>div:last-child{flex:none;gap:6px!important}
+  .topbar .net-switch button{padding:6px 9px!important;font-size:10px!important}
+  .topbar .wallet-chip{padding:7px 9px!important;font-size:10px!important;gap:5px!important;white-space:nowrap;max-width:112px;overflow:hidden}
+  .topbar .wallet-chip span{overflow:hidden;text-overflow:ellipsis}
+}

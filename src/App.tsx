@@ -7,7 +7,8 @@ import { isUsdActive } from './chain/activation';
 import { UsdActivation } from './ui/activation';
 import React, { useState, useEffect, useRef } from 'react';
 import { Client, Wallet, xrpToDrops, dropsToXrp, convertStringToHex } from 'xrpl';
-import { 
+import {
+  PieChart, 
   CheckCircle,
   Activity, 
   Wallet as WalletIcon, 
@@ -82,9 +83,12 @@ import { SpeedCard } from './ui/speedCard';
 import { MinerCard } from './ui/minerCard';
 import { recordEarnings } from './chain/earnings';
 import { gpuMbps } from './chain/gpu';
-import { GpuMiner } from './ui/gpuCard';
 import { NodeHero } from './ui/nodeHero';
 import { PayoutBalances } from './ui/payoutBalances';
+import { PortfolioPage } from './ui/portfolio';
+import { fetchGrant, grantBonus, grantOf, reconcileGifts } from './chain/grants';
+import { GpuPage } from './ui/gpuPage';
+const finite = (n: number) => (Number.isFinite(n) && n > 0 ? n : 0);
 import { WalletData, MiningStats, MinerData, Page, ActivityLog, AirBoostState, MasterNodeData, GlobalParticipant } from './types';
 
 const FEE_WALLET_ADDRESS = CHAIN.feeWallet;
@@ -132,7 +136,7 @@ const TURBO_BONUS_MBPS = 10;
 const NITRO_PRICE_XRP = 10;
 const NITRO_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours
 const GLOBAL_NITRO_DURATION_MS = 60 * 60 * 1000; // 1 hour
-const COLLECTION_FEE_PERCENTAGE = 0.10;
+const COLLECTION_FEE_PERCENTAGE = 0; // Buying miners is the only charge.
 const EARNING_RATE_PER_SEC = 0.25625 / 31536000;
 const AIR_ISSUER = 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M';
 const AIR_CURRENCY = 'AIR';
@@ -215,18 +219,9 @@ const NAV_GROUPS: Record<string, string> = { dashboard: 'Mine', wallets: 'Money'
 export default function App() {
   useChainLabels();
   useCardSpotlight();
-  const isFeeEliminatedForWallet = (address?: string, currentMiners: MinerData[] = miners) => {
-    if (!address) return false;
-    const walletMiners = currentMiners.filter(m => m.walletAddress === address);
-    return walletMiners.length > 1 || walletMiners.some(m => m.category !== 'free');
-  };
-
-  const isMinerFeePaid = (miner: MinerData, currentMiners: MinerData[] = miners) => {
-    if (isFeeEliminatedForWallet(miner.walletAddress, currentMiners)) return true;
-    const lastPaidTime = miner.lastPaid || miner.purchaseDate;
-    const paidUntil = miner.serviceFeePaidUntil || miner.purchaseDate + SERVICE_FEE_DURATION_MS;
-    return (lastPaidTime + SERVICE_FEE_DURATION_MS > Date.now()) || (paidUntil > Date.now());
-  };
+  // There are no service or platform fees: buying miners is the only charge.
+  const isFeeEliminatedForWallet = (_address?: string, _miners?: MinerData[]) => true;
+  const isMinerFeePaid = (_miner: MinerData, _miners?: MinerData[]) => true;
 
   const getMinerFeeTimeLeft = (miner: MinerData) => {
     const lastPaidTime = miner.lastPaid || miner.purchaseDate;
@@ -234,9 +229,7 @@ export default function App() {
     return Math.max(lastPaidTime + SERVICE_FEE_DURATION_MS, paidUntil) - Date.now();
   };
 
-  const getCollectionFeeRate = (address?: string) => {
-    return isFeeEliminatedForWallet(address) ? 0 : COLLECTION_FEE_PERCENTAGE;
-  };
+  const getCollectionFeeRate = (_address?: string) => COLLECTION_FEE_PERCENTAGE;
 
 
   const [theme, setTheme] = useState<'glass' | 'light' | 'blackout'>(() => {
@@ -436,6 +429,16 @@ export default function App() {
           oracleMiners: miners.filter(m => m.walletAddress === w.address && (m.minerType === 'oracle' || m.minerType === 'air-node')).length,
           masterNodes: masterNodes.filter(n => n.walletAddress === w.address).length
         };
+        const own = miners.filter(m => m.walletAddress === w.address);
+        Object.assign(presence, {
+          network: CHAIN.id,
+          activeMiners: own.filter(m => m.status === 'active').length,
+          airNodes: own.filter(m => m.minerType === 'air-node').length,
+          boosts: own.reduce((n, m) => n + (m.boostLevel || 0), 0),
+          mbps: Math.round(internetMbps()),
+          gpu: gpuMbps() > 0,
+          lastCollect: own.reduce((n, m) => Math.max(n, m.lastCollectTime || 0), 0),
+        });
         const next = JSON.stringify(presence);
         if (next !== lastPresenceRef.current) {
           lastPresenceRef.current = next;
@@ -1658,7 +1661,7 @@ export default function App() {
                         const speed = internetMbps();
                         const activeMinersCount = prevMiners.filter(m => m.status === 'active').length;
                         const offlineNetworkBonus = activeMinersCount > 0 ? speed / activeMinersCount : 0;
-                        const totalSpeed = (miner.minerType === 'oracle' ? 100 : (10 + miner.boostLevel + (miner.turboUntil && miner.turboUntil > Date.now() ? (miner.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (miner.nitroUntil && miner.nitroUntil > Date.now() ? (miner.nitroBonusMbps || 0) : 0) + getWalletBoostPerMiner(prevMiners, miner.walletAddress))) + offlineNetworkBonus;
+                        const totalSpeed = (miner.minerType === 'oracle' ? 100 : (10 + miner.boostLevel + (miner.turboUntil && miner.turboUntil > Date.now() ? (miner.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0) + (miner.nitroUntil && miner.nitroUntil > Date.now() ? (miner.nitroBonusMbps || 0) : 0) + getWalletBoostPerMiner(prevMiners, miner.walletAddress))) + offlineNetworkBonus + grantBonus(miner.walletAddress);
                         const hashPower = totalSpeed * HASH_PER_MBPS;
                         const effectiveMultiplier = miner.minerType === 'oracle' ? 1.0 : miner.multiplier;
                         const reward = (hashPower * elapsed * EARNING_RATE_PER_SEC * effectiveMultiplier);
@@ -1669,9 +1672,9 @@ export default function App() {
                         return {
                             ...miner,
                             status: targetStatus,
-                            accumulatedXrp: miner.accumulatedXrp + reward,
-                            accumulatedAir: (miner.accumulatedAir || 0) + airReward,
-                            accumulatedRlusd: (miner.accumulatedRlusd || 0) + rlusdReward
+                            accumulatedXrp: (miner.accumulatedXrp || 0) + finite(reward),
+                            accumulatedAir: (miner.accumulatedAir || 0) + finite(airReward),
+                            accumulatedRlusd: (miner.accumulatedRlusd || 0) + finite(rlusdReward)
                         };
                     }
                     return targetStatus !== miner.status ? { ...miner, status: targetStatus } : miner;
@@ -2120,6 +2123,7 @@ export default function App() {
           const validAirNodeIds = new Set(airNodeNFTs.map((n: any) => n.NFTokenID));
           
           const filteredMiners = newMiners.filter(m => {
+            if (m.id.startsWith('gift_')) return true;
             if (!m.walletAddress || m.walletAddress === wallet.address) {
               if (m.minerType === 'oracle') {
                 return m.nftTokenId && validOracleIds.has(m.nftTokenId);
@@ -3388,7 +3392,7 @@ export default function App() {
 
     if (totalAir < 0.00001) return;
 
-    const feeAir = Math.max(0.000001, totalAir * getCollectionFeeRate(wallets[walletIndex]?.address));
+    const feeAir = totalAir * getCollectionFeeRate(wallets[walletIndex]?.address);
     const rewardAir = totalAir; // We send the full reward, but user pays fee first
 
     setTxModal({ isOpen: true, status: 'processing', message: 'Processing Staking & Node Rewards...' });
@@ -3482,10 +3486,37 @@ export default function App() {
     }
   };
 
+  // The same arithmetic as the mining tick, over one day, for the active wallet.
+  const portfolioLive = () => {
+    const mine = miners.filter(m => m.walletAddress === activeWallet?.address);
+    const running = miners.filter(m => m.status === 'active');
+    const share = running.length ? miningStats.currentSpeed / running.length : 0;
+    const amm = ammInfoRlusdRef.current;
+    const price = amm ? Number(amm.amount2.value) / (Number(amm.amount) / 1000000) : (IS_LUMA ? 0 : 1);
+    const perDay: Record<string, number> = {};
+    const pending: Record<string, number> = {};
+    const put = (t: Record<string, number>, asset: string, v: number) => { if (finite(v)) t[asset] = (t[asset] || 0) + v; };
+    for (const m of mine) {
+      put(pending, CHAIN.native, m.accumulatedXrp);
+      put(pending, 'AIR', m.accumulatedAir || 0);
+      put(pending, CHAIN.stable, m.accumulatedRlusd || 0);
+      if (!miningStats.isMining || m.status !== 'active') continue;
+      const now = Date.now();
+      const boosted = 10 + m.boostLevel
+        + (m.turboUntil && m.turboUntil > now ? (m.minerType === 'air-node' ? 100 : TURBO_BONUS_MBPS) : 0)
+        + (m.nitroUntil && m.nitroUntil > now ? (m.nitroBonusMbps || 0) : 0)
+        + getWalletBoostPerMiner(miners, m.walletAddress);
+      const total = (m.minerType === 'oracle' ? 100 : boosted) + share + grantBonus(m.walletAddress);
+      const reward = total * HASH_PER_MBPS * 86400 * EARNING_RATE_PER_SEC * (m.minerType === 'oracle' ? 1 : m.multiplier);
+      put(perDay, CHAIN.native, reward);
+      if (!IS_LUMA) put(perDay, 'AIR', total * 100);
+      if (isUsdActive(m.walletAddress)) put(perDay, CHAIN.stable, reward * price);
+    }
+    return { perDay, pending, miners: mine.length, active: mine.filter(m => m.status === 'active').length };
+  };
+
   const prepareCollectAllData = (filterType?: 'air-node' | 'platform' | 'oracle' | 'all') => {
     if (activeWalletIndex === null) return null;
-    
-    const COOLDOWN_MS = 5 * 60 * 1000;
     
     // Filter to current wallet and type first
     const relevantMiners = miners.filter(m => {
@@ -3500,11 +3531,10 @@ export default function App() {
 
     const eligibleMiners = relevantMiners.filter(m => {
       const hasBalance = m.accumulatedXrp > 0.00001 || (m.accumulatedAir || 0) > 0.00001 || (m.accumulatedRlusd || 0) > 0.00001;
-      const isCooldown = m.lastCollectTime && Date.now() - m.lastCollectTime < COOLDOWN_MS;
-      return hasBalance && !isCooldown;
+      return hasBalance;
     });
 
-    const skippedByCooldown = relevantMiners.filter(m => m.lastCollectTime && Date.now() - m.lastCollectTime < COOLDOWN_MS).length;
+    const skippedByCooldown = 0;
 
     if (eligibleMiners.length === 0) {
       return null;
@@ -3522,7 +3552,7 @@ export default function App() {
       const mAir = hasTrustline ? (m.accumulatedAir || 0) : 0;
       const mRlusd = hasRlusdTrustline ? (m.accumulatedRlusd || 0) : 0;
       
-      const mFeeXrp = mXrp > 0 ? Math.max(0.000001, mXrp * getCollectionFeeRate(activeWallet?.address)) : 0;
+      const mFeeXrp = mXrp > 0 ? mXrp * getCollectionFeeRate(activeWallet?.address) : 0;
       const mFeeAir = mAir > 0 ? mAir * getCollectionFeeRate(activeWallet?.address) : 0;
       const mFeeRlusd = mRlusd > 0 ? mRlusd * getCollectionFeeRate(activeWallet?.address) : 0;
 
@@ -3557,7 +3587,7 @@ export default function App() {
   const openCollectAllModal = (filterType?: 'air-node' | 'platform' | 'oracle' | 'all') => {
     const data = prepareCollectAllData(filterType);
     if (!data) {
-      setError('No miners are eligible for collection right now. Check cooldowns (5m) or minimum balances.');
+      setError('No miners are eligible for collection right now. There is nothing above the minimum balance yet.');
       return;
     }
 
@@ -3570,82 +3600,6 @@ export default function App() {
       skippedCooldown: data.skippedByCooldown
     });
   };
-
-  // Auto Pay Service Fees Effect
-  const [isAutoPaying, setIsAutoPaying] = useState(false);
-  const autoPayLock = useRef(false);
-  const autoPayRetryAt = useRef(new Map<string, number>());
-  useEffect(() => {
-    if (activeWalletIndex === null || isAutoPaying) return;
-    const wallet = wallets[activeWalletIndex];
-    if (!wallet.autoPayFees) return;
-
-    const checkAndPayFees = async () => {
-      const isEliminated = isFeeEliminatedForWallet(wallet.address);
-      const expiredMiners = miners.filter(m => {
-        if (m.walletAddress !== wallet.address || isEliminated) return false;
-        return !isMinerFeePaid(m, miners) && Date.now() >= (autoPayRetryAt.current.get(m.id) || 0);
-      });
-
-      if (expiredMiners.length === 0 || autoPayLock.current) return;
-
-      autoPayLock.current = true;
-      expiredMiners.forEach(m => autoPayRetryAt.current.set(m.id, Date.now() + 10 * 60 * 1000));
-      setIsAutoPaying(true);
-      const client = new ChainClient(nodeUrl());
-      try {
-        await client.connect();
-        const userWallet = Wallet.fromSeed(wallet.seed);
-
-        for (const miner of expiredMiners) {
-          const feeAmount = miner.minerType === 'oracle' ? 0.10 : MINER_SERVICE_FEE_XRP;
-          
-          // Check if wallet has enough balance
-          const walletBalance = Number(wallet.balance) || 0;
-          const reserve = wallet.reserveXrp || 1;
-          if (walletBalance - reserve < feeAmount + 0.005) { // Leave some reserve for tx fees
-            console.warn(`Not enough spendable XRP to auto-pay fee for miner ${miner.id}`);
-            continue;
-          }
-
-          try {
-            const tx = await client.submitAndWait({
-              TransactionType: 'Payment',
-              Account: userWallet.address,
-              Amount: xrpToDrops(feeAmount),
-              Destination: FEE_WALLET_ADDRESS,
-            }, { wallet: userWallet });
-
-            if ((tx.result.meta as any).TransactionResult === 'tesSUCCESS') {
-              const txHash = (tx.result as any).hash;
-              setMiners(prev => prev.map(m => {
-                if (m.id === miner.id) {
-                  const currentPaidUntil = m.serviceFeePaidUntil || m.purchaseDate + SERVICE_FEE_DURATION_MS;
-                  const newPaidUntil = Math.max(Date.now(), currentPaidUntil) + SERVICE_FEE_DURATION_MS;
-                  return { ...m, serviceFeePaidUntil: newPaidUntil, lastPaid: Date.now(), status: 'active' };
-                }
-                return m;
-              }));
-              addLog('system', `Auto-paid service fee for ${miner.name} (${feeAmount} XRP)`, undefined, txHash);
-            }
-          } catch (err) {
-            console.error(`Auto-pay failed for miner ${miner.id}:`, err);
-          }
-        }
-      } catch (err) {
-        console.error('Auto-pay connection failed:', err);
-      } finally {
-        await client.disconnect();
-        autoPayLock.current = false;
-        setIsAutoPaying(false);
-      }
-    };
-
-    const interval = setInterval(checkAndPayFees, 60000); // Check every minute
-    checkAndPayFees(); // Check immediately
-
-    return () => clearInterval(interval);
-  }, [activeWalletIndex, wallets, miners, isAutoPaying]);
 
   // Auto Collect Effect
   const [, setTick] = useState(0);
@@ -3726,17 +3680,7 @@ export default function App() {
 
     if (totalXrp <= 0 && totalAir <= 0 && totalRlusd <= 0) return;
 
-    // 5-minute cooldown check
-    const COOLDOWN_MS = 5 * 60 * 1000;
-    if (miner.lastCollectTime && Date.now() - miner.lastCollectTime < COOLDOWN_MS) {
-      const remainingSec = Math.ceil((COOLDOWN_MS - (Date.now() - miner.lastCollectTime)) / 1000);
-      const min = Math.floor(remainingSec / 60);
-      const sec = remainingSec % 60;
-      setError(`Collection cooldown: ${min}m ${sec}s remaining`);
-      return;
-    }
-
-    const feeXrp = (type === 'xrp' || type === 'all') && totalXrp > 0 ? Math.max(0.000001, totalXrp * getCollectionFeeRate(wallets[activeWalletIndex!]?.address)) : 0; // Minimum 1 drop fee for XRP
+    const feeXrp = (type === 'xrp' || type === 'all') && totalXrp > 0 ? totalXrp * getCollectionFeeRate(wallets[activeWalletIndex!]?.address) : 0; // Minimum 1 drop fee for XRP
     const feeAir = (type === 'air' || type === 'all') && totalAir > 0 ? totalAir * getCollectionFeeRate(wallets[activeWalletIndex!]?.address) : 0;
     const feeRlusd = (type === 'rlusd' || type === 'all') && totalRlusd > 0 ? totalRlusd * getCollectionFeeRate(wallets[activeWalletIndex!]?.address) : 0;
 
@@ -4438,6 +4382,26 @@ export default function App() {
   };
 
   const activeWallet = activeWalletIndex !== null ? wallets[activeWalletIndex] : null;
+  // Miners and boosts the admin gave this wallet.
+  const [grantTick, setGrantTick] = useState(0);
+  const giftAddress = activeWallet?.address;
+  useEffect(() => {
+    if (!giftAddress) return;
+    const check = () => fetchGrant(giftAddress).then(g => g && setGrantTick(t => t + 1));
+    check();
+    const timer = setInterval(check, 60000);
+    return () => clearInterval(timer);
+  }, [giftAddress]);
+  useEffect(() => {
+    if (!giftAddress || !grantTick) return;
+    const forever = Date.now() + 100 * 365 * 86400000;
+    setMiners(prev => reconcileGifts(prev, giftAddress, grantOf(giftAddress).miners, (id) => ({
+      id, name: `Gift Miner #${Number(id.slice(id.lastIndexOf('_') + 1)) + 1}`, purchaseDate: Date.now(), status: 'active' as const,
+      accumulatedXrp: 0, accumulatedAir: 0, accumulatedRlusd: 0, multiplier: 1, boostLevel: 0, serviceFeePaidUntil: forever,
+      lastPaid: Date.now(), category: 'free' as const, minerType: 'platform' as const, walletAddress: giftAddress,
+    })));
+  }, [giftAddress, grantTick]);
+
   const hasClaimedFreeMiner = (activeWallet && activeWallet.freeMinerClaimed) || miners.some(m => m.walletAddress === activeWallet?.address && m.category === 'free');
   
   const toggleFavorite = (minerId: string) => {
@@ -5650,15 +5614,7 @@ export default function App() {
        return;
     }
 
-    // 5-minute cooldown check
-    const COOLDOWN_MS = 5 * 60 * 1000;
-    if (node.lastPayoutTime && Date.now() - node.lastPayoutTime < COOLDOWN_MS) {
-       const remainingSec = Math.ceil((COOLDOWN_MS - (Date.now() - node.lastPayoutTime)) / 1000);
-       const min = Math.floor(remainingSec / 60);
-       const sec = remainingSec % 60;
-       setTxModal({ isOpen: true, status: 'error', message: `Node Payout Cooldown: ${min}m ${sec}s remaining. Please wait for the ledger to stabilize.` });
-       return;
-    }
+
 
     if (role === 'withdrawal') {
        const participation = activeWallet.connectedNodes?.find(c => c.nodeId === node.id);
@@ -5684,7 +5640,8 @@ export default function App() {
     
     // Fee logic for withdrawal
     const isWithdrawal = role === 'withdrawal';
-    const withdrawalFeePercent = (isWithdrawal && !isCreator) ? ((node.withdrawalFee || 0) / 100) : 0;
+    const withdrawalFeePercent = 0; // no withdrawal fee
+    void isWithdrawal;
     const netAmount = amount * (1 - withdrawalFeePercent);
     const feeAmount = amount * withdrawalFeePercent;
     
@@ -7229,7 +7186,9 @@ export default function App() {
             {[
               { id: 'dashboard', icon: LayoutDashboard, label: 'Dashboard' },
               { id: 'miners', icon: HardDrive, label: 'Miners' },
+              { id: 'gpu', icon: Cpu, label: 'GPU Miner' },
               { id: 'estimates', icon: Calculator, label: 'Estimates' },
+              { id: 'portfolio', icon: PieChart, label: 'Portfolio' },
               { id: 'wallets', icon: WalletIcon, label: 'Wallets' },
               { id: 'swap', icon: RefreshCw, label: 'Swap' },
               { id: 'purchase-air', icon: Coins, label: 'Purchase Tokens' },
@@ -7328,8 +7287,8 @@ export default function App() {
           { label: 'Active miners', value: `${walletMiners.filter(m => m.status === 'active').length} / ${walletMiners.length}` },
           { label: 'Ready to collect', value: walletMiners.reduce((a, m) => a + m.accumulatedXrp, 0).toFixed(6), unit: CHAIN.native },
         ]} />
-        {(currentPage === 'dashboard' || currentPage === 'miners') && (
-          <GpuMiner address={activeWalletIndex !== null ? wallets[activeWalletIndex]?.address : undefined} seed={activeWalletIndex !== null ? wallets[activeWalletIndex]?.seed : undefined}
+        {currentPage === 'gpu' && (
+          <GpuPage address={activeWallet?.address} seed={activeWallet?.seed}
             activeMiners={miners.filter(m => m.status === 'active' && m.walletAddress === activeWallet?.address).length} />
         )}
         {(currentPage === 'dashboard' || currentPage === 'wallets') && (
@@ -7394,28 +7353,7 @@ export default function App() {
                     <TrendingUp size={16} />
                     TEST SPEED
                   </button>
-                  <button
-                    onClick={toggleAutoPayFees}
-                    className={cn(
-                      "px-6 py-3 rounded-2xl font-black text-xs shadow-xl flex items-center justify-center gap-2 uppercase tracking-widest transition-all",
-                      activeWallet?.autoPayFees 
-                        ? "bg-emerald-500 text-white shadow-[0_0_15px_rgba(16,185,129,0.5)]" 
-                        : "bg-white/5 border border-white/10 text-slate-400 hover:text-white"
-                    )}
-                  >
-                    <RefreshCw size={16} className={activeWallet?.autoPayFees ? "animate-spin-slow" : ""} />
-                    AUTO-PAY FEES {isFeeEliminatedForWallet(activeWallet?.address) ? 'ELIMINATED' : (activeWallet?.autoPayFees ? 'ON' : 'OFF')}
-                  </button>
-                  <button
-                    onClick={handlePayAllFeesClick}
-                    className={cn(
-                      "px-6 py-3 rounded-2xl font-black text-xs shadow-xl flex items-center justify-center gap-2 uppercase tracking-widest transition-all",
-                      "bg-amber-500/10 border border-amber-500/20 text-amber-500 hover:bg-amber-500 hover:text-black"
-                    )}
-                  >
-                    <AlertTriangle size={16} />
-                    RESTART ALL MINERS
-                  </button>
+                  
                   <button
                     onClick={() => setShowTurboModal(true)}
                     className={cn(
@@ -7796,28 +7734,7 @@ export default function App() {
                           <TrendingUp size={12} />
                           TEST SPEED
                         </button>
-                        <button
-                          onClick={toggleAutoPayFees}
-                          className={cn(
-                            "px-3 py-2 rounded-xl font-bold text-[10px] transition-all flex items-center gap-2",
-                            activeWallet?.autoPayFees 
-                              ? "bg-emerald-500 text-white shadow-[0_0_15px_rgba(16,185,129,0.5)]" 
-                              : "bg-white/5 border border-white/10 text-slate-400 hover:text-white"
-                          )}
-                        >
-                          <RefreshCw size={12} className={activeWallet?.autoPayFees ? "animate-spin-slow" : ""} />
-                          AUTO-PAY {isFeeEliminatedForWallet(activeWallet?.address) ? 'ELIMINATED' : (activeWallet?.autoPayFees ? 'ON' : 'OFF')}
-                        </button>
-                        <button
-                          onClick={handlePayAllFeesClick}
-                          className={cn(
-                            "px-3 py-2 rounded-xl font-bold text-[10px] transition-all flex items-center gap-2",
-                            "bg-amber-500/10 border border-amber-500/20 text-amber-500 hover:bg-amber-500 hover:text-black"
-                          )}
-                        >
-                          <AlertTriangle size={12} />
-                          RESTART ALL
-                        </button>
+                        
                         <button
                           onClick={() => setShowTurboModal(true)}
                           className={cn(
@@ -8065,7 +7982,7 @@ export default function App() {
                             <span className="text-[10px] text-slate-500 font-bold uppercase tracking-tighter">Pending Passive Rewards</span>
                             <div className="text-2xl font-black text-emerald-400">{((activeWallet?.accumulatedStakingAir || 0) + (activeWallet?.accumulatedNodeAir || 0)).toFixed(6)} AIR</div>
                           </div>
-                          <div className="text-[10px] font-bold text-slate-400 bg-white/5 px-2 py-1 rounded-lg shrink-0">10% FEE</div>
+                          <div className="text-[10px] font-bold text-slate-400 bg-white/5 px-2 py-1 rounded-lg shrink-0">NO FEE</div>
                         </div>
                       </div>
                     </div>
@@ -8136,6 +8053,7 @@ export default function App() {
             </motion.div>
           )}
 
+          {currentPage === 'portfolio' && <PortfolioPage address={activeWallet?.address} live={portfolioLive()} />}
           {currentPage === 'estimates' && <div className="mb-6"><PayoutBalances /></div>}
           {currentPage === 'estimates' && (
             <motion.div
@@ -8190,41 +8108,10 @@ export default function App() {
                       <span className="text-[10px] font-bold text-emerald-400">{activeMiners.filter(m => m.minerType !== 'oracle').length} Platform</span>
                     </div>
                   </div>
-                  <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 relative overflow-hidden group">
-                    <div className="absolute top-0 right-0 p-2 opacity-5 group-hover:opacity-10 transition-opacity">
-                      <Coins size={40} className="text-amber-500" />
-                    </div>
-                    <div className="text-[10px] font-bold text-amber-500 uppercase tracking-widest mb-1">Miner Fees Estimate</div>
-                    
-                    <div className="flex flex-col gap-1 relative z-10">
-                      {isFeeEliminatedForWallet(activeWallet?.address) && (
-                        <div className="flex items-center gap-1 mb-2 bg-emerald-500/10 text-emerald-400 px-2 py-1 rounded max-w-fit border border-emerald-500/20">
-                          <CheckCircle size={10} />
-                          <span className="text-[10px] font-black uppercase tracking-widest">FEES ELIMINATED (Savings: {(miners.filter(m => m.walletAddress === activeWallet?.address).reduce((acc, m) => acc + ((m.minerType === 'oracle' ? 0.10 : MINER_SERVICE_FEE_XRP) * 30), 0)).toFixed(2)} XRP/mo)</span>
-                        </div>
-                      )}
-                      
-                      <div className="flex items-baseline gap-1">
-                        <span className="text-xl font-black text-amber-400 tabular-nums">
-                          {isFeeEliminatedForWallet(activeWallet?.address) ? (
-                            <span className="text-slate-500 line-through mr-1 text-sm">{(miners.filter(m => m.walletAddress === activeWallet?.address).reduce((acc, m) => acc + (m.minerType === 'oracle' ? 0.10 : MINER_SERVICE_FEE_XRP), 0)).toFixed(2)}</span>
-                          ) : ""}
-                          <span className={isFeeEliminatedForWallet(activeWallet?.address) ? "text-emerald-400" : ""}>{(isFeeEliminatedForWallet(activeWallet?.address) ? 0 : miners.filter(m => m.walletAddress === activeWallet?.address).reduce((acc, m) => acc + (m.minerType === 'oracle' ? 0.10 : MINER_SERVICE_FEE_XRP), 0)).toFixed(2)}</span>
-                        </span>
-                        <span className="text-xs font-bold text-slate-500">XRP / Day</span>
-                      </div>
-                      <div className="flex items-baseline gap-1">
-                        <span className="text-lg font-black text-amber-400/80 tabular-nums">
-                          {isFeeEliminatedForWallet(activeWallet?.address) ? (
-                            <span className="text-slate-500 line-through mr-1 text-base">{(miners.filter(m => m.walletAddress === activeWallet?.address).reduce((acc, m) => acc + ((m.minerType === 'oracle' ? 0.10 : MINER_SERVICE_FEE_XRP) * 30), 0)).toFixed(2)}</span>
-                          ) : ""}
-                          <span className={isFeeEliminatedForWallet(activeWallet?.address) ? "text-emerald-400" : ""}>{(isFeeEliminatedForWallet(activeWallet?.address) ? 0 : miners.filter(m => m.walletAddress === activeWallet?.address).reduce((acc, m) => acc + ((m.minerType === 'oracle' ? 0.10 : MINER_SERVICE_FEE_XRP) * 30), 0)).toFixed(2)}</span>
-                        </span>
-                        <span className="text-[10px] font-bold text-slate-500">XRP / Month</span>
-                      </div>
-
-                    </div>
-                    <p className="text-[8px] text-slate-500 mt-2 font-medium">Auto-deducted daily if Auto-Pay is ON. Fees are eliminated if you own at least 1 Paid Miner.</p>
+                  <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20">
+                    <div className="text-[10px] font-bold text-emerald-400 uppercase tracking-widest mb-1">Fees</div>
+                    <div className="text-xl font-black text-white">None</div>
+                    <p className="text-[10px] text-slate-500 mt-2 font-medium">No service or collection fees. Buying miners is the only charge.</p>
                   </div>
                 </div>
 
@@ -10110,29 +9997,13 @@ export default function App() {
                         <div className="w-12 h-12 rounded-2xl bg-amber-500/10 flex items-center justify-center">
                           <ShieldCheck size={24} />
                         </div>
-                        <h3 className="text-xl font-black tracking-tight">XRPL Integration & Fees</h3>
+                        <h3 className="text-xl font-black tracking-tight">XRPL Integration</h3>
                       </div>
                       <div className="space-y-4 text-slate-400 text-sm leading-relaxed">
                         <p>
                           All rewards are settled via <span className="text-white font-bold">Atomic Transactions</span> on the XRP Ledger, ensuring sub-second finality and cryptographic security.
                         </p>
-                        <p>
-                          To maintain the decentralized infrastructure, a <span className="text-white font-bold">Monthly Service Fee</span> is required:
-                        </p>
-                        <ul className="space-y-2">
-                          <li className="flex justify-between items-center p-2 bg-white/5 rounded-lg">
-                            <span>Standard Miners</span>
-                            <span className="text-white font-bold">{MINER_SERVICE_FEE_XRP} XRP / 24 Hours</span>
-                          </li>
-                          <li className="flex justify-between items-center p-2 bg-white/5 rounded-lg">
-                            <span>Oracle Miners</span>
-                            <span className="text-white font-bold">0.10 XRP / 24 Hours</span>
-                          </li>
-                          <li className="flex justify-between items-center p-2 bg-white/5 rounded-lg">
-                            <span>Air Nodes</span>
-                            <span className="text-white font-bold">{MINER_SERVICE_FEE_XRP} XRP / 24 Hours</span>
-                          </li>
-                        </ul>
+                        <p>There are <span className="text-white font-bold">no service or collection fees</span>. Buying miners is the only charge, and you can collect rewards as often as you like.</p>
                       </div>
                     </div>
                   </div>
@@ -10720,13 +10591,7 @@ export default function App() {
                           </h4>
                           <p className="text-[10px] text-slate-500">Your node operates as a standalone XRPL wallet. You maintain control of the seed phrase and manage the liquidity levels.</p>
                         </div>
-                        <div className="space-y-1">
-                          <h4 className="text-white font-bold flex items-center gap-2">
-                             <ShieldCheck size={14} className="text-amber-400" />
-                             10% Protocol Fee
-                          </h4>
-                          <p className="text-[10px] text-slate-500">A 10% service fee is applied to distributions to maintain the global AIRMINER infrastructure and support governance.</p>
-                        </div>
+                        
                       </div>
                     </div>
                     <div className="w-full md:w-64 space-y-4">
@@ -11406,7 +11271,7 @@ export default function App() {
                   <div className="p-6 bg-white/5 rounded-2xl border border-white/10 text-center min-w-[280px]">
                     <div className="text-sm font-bold text-slate-500 uppercase tracking-widest mb-2">Node Price</div>
                     <div className="text-4xl font-black text-white mb-2">10 <span className="text-xl text-slate-400">XRP</span></div>
-                    <div className="text-sm font-bold text-slate-400 mb-6">+ {MINER_SERVICE_FEE_XRP} XRP / 24 Hours</div>
+                    <div className="text-sm font-bold text-slate-400 mb-6">One time. No service fees.</div>
                     <button 
                       onClick={() => purchaseAirNode()}
                       disabled={!activeWallet || !activeWallet.balance || Number(activeWallet.balance) < 10}
@@ -12092,15 +11957,7 @@ export default function App() {
                 </div>
               )}
               
-              <div className="p-4 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-200/80 text-sm text-left mb-8">
-                <div className="flex items-center gap-2 text-amber-400 font-bold mb-2">
-                  <AlertTriangle size={16} />
-                  <span>Important: Monthly Service Fee</span>
-                </div>
-                <p>
-                  Each miner requires a service fee of <span className="text-white font-bold">{minerTab === 'oracle' ? 0.10 : MINER_SERVICE_FEE_XRP} XRP every 24 hours</span> to continue operating. The first 24 hours are included.
-                </p>
-              </div>
+              
               
               <div className="flex gap-3">
                 <button 
@@ -12516,10 +12373,6 @@ export default function App() {
                         <span className="text-[10px] font-bold text-slate-500 uppercase">Total XRP to Collect</span>
                         <span className="text-xs font-black text-white">{collectAllState.report.totalXrp.toFixed(4)} XRP</span>
                       </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-[10px] font-bold text-rose-500/80 uppercase">10% Fee</span>
-                        <span className="text-xs font-black text-rose-400">-{collectAllState.report.feeXrp.toFixed(4)} XRP</span>
-                      </div>
                     </div>
                     
                     <div className="p-4 bg-white/5 rounded-xl border border-white/10">
@@ -12527,12 +12380,6 @@ export default function App() {
                         <span className="text-[10px] font-bold text-slate-500 uppercase">Total AIR to Collect</span>
                         <span className="text-xs font-black text-white">
                           {collectAllState.report.totalAir < 1 ? collectAllState.report.totalAir.toFixed(4) : Math.floor(collectAllState.report.totalAir).toLocaleString()} AIR
-                        </span>
-                      </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-[10px] font-bold text-rose-500/80 uppercase">10% Fee</span>
-                        <span className="text-xs font-black text-rose-400">
-                          {collectAllState.report.feeAir < 1 && collectAllState.report.feeAir > 0 ? collectAllState.report.feeAir.toFixed(4) : Math.floor(collectAllState.report.feeAir).toLocaleString()} AIR
                         </span>
                       </div>
                     </div>
@@ -12544,22 +12391,8 @@ export default function App() {
                           {collectAllState.report.totalRlusd < 1 ? collectAllState.report.totalRlusd.toFixed(4) : Math.floor(collectAllState.report.totalRlusd).toLocaleString()} RLUSD
                         </span>
                       </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-[10px] font-bold text-rose-500/80 uppercase">10% Fee</span>
-                        <span className="text-xs font-black text-rose-400">
-                          {collectAllState.report.feeRlusd < 1 && collectAllState.report.feeRlusd > 0 ? collectAllState.report.feeRlusd.toFixed(4) : Math.floor(collectAllState.report.feeRlusd).toLocaleString()} RLUSD
-                        </span>
-                      </div>
                     </div>
 
-                    {collectAllState.skippedCooldown !== undefined && collectAllState.skippedCooldown > 0 && (
-                      <div className="p-2 bg-amber-500/10 rounded-xl border border-amber-500/20 text-center">
-                        <span className="text-[9px] font-bold text-amber-500 uppercase">
-                          {collectAllState.skippedCooldown} miners in cooldown (skipped)
-                        </span>
-                      </div>
-                    )}
-                    
                     <div className="p-2 bg-blue-500/10 rounded-xl border border-blue-500/20 text-center">
                       <span className="text-[10px] font-bold text-blue-400 tracking-tight">Time: ~{Math.ceil((collectAllState.minersToCollect.length * 10) / 60)}m ({collectAllState.minersToCollect.length} units)</span>
                     </div>
@@ -12661,7 +12494,7 @@ export default function App() {
               </div>
               <h2 className="text-2xl font-black text-white mb-2 tracking-tight">Confirm Node Payout</h2>
               <p className="text-slate-400 mb-8 text-sm">
-                You must pay a <span className="text-white font-bold">10% service fee</span> to collect your Node rewards. The fee is paid from your wallet to the connected fee wallet before collection.
+                No fee: the full amount is yours.
               </p>
 
               {(() => {
@@ -12673,10 +12506,6 @@ export default function App() {
                     <div className="flex justify-between text-xs">
                       <span className="text-slate-500">Node Payout (AIR)</span>
                       <span className="text-white font-bold">{totalAir.toFixed(6)} AIR</span>
-                    </div>
-                    <div className="flex justify-between text-xs mb-2">
-                      <span className="text-blue-400">Network Fee ({getCollectionFeeRate(activeWallet?.address) * 100}%)</span>
-                      <span className="text-rose-400">-{feeAir.toFixed(6)} AIR</span>
                     </div>
                     <div className="h-px w-full bg-white/10 my-2" />
                     <div className="flex justify-between text-sm font-black">
@@ -12701,7 +12530,7 @@ export default function App() {
                   }}
                   className="w-1/2 py-4 rounded-xl font-black bg-blue-600 text-white hover:bg-blue-500 shadow-lg shadow-blue-500/20 transition-all uppercase tracking-widest text-[10px]"
                 >
-                  PAY FEE & COLLECT
+                  COLLECT
                 </button>
               </div>
             </motion.div>
@@ -12724,7 +12553,7 @@ export default function App() {
               </div>
               <h2 className="text-2xl font-black text-white mb-2 tracking-tight">Confirm Collection</h2>
               <p className="text-slate-400 mb-8">
-                You must pay a <span className="text-white font-bold">10% service fee</span> to collect your rewards. The fee is paid in the same token you are collecting and will be sent to the fee wallet.
+                No fee: the full amount is yours.
               </p>
 
               {(() => {
@@ -12746,10 +12575,6 @@ export default function App() {
                           <span className="text-slate-500">Accumulated XRP</span>
                           <span className="text-white font-bold">{totalXrp.toFixed(6)} XRP</span>
                         </div>
-                        <div className="flex justify-between text-xs mb-2">
-                          <span className="text-slate-500">Service Fee (10%)</span>
-                          <span className="text-blue-400 font-bold">{feeXrp.toFixed(6)} XRP</span>
-                        </div>
                       </>
                     )}
                     {(showCollectConfirm.type === 'air' || showCollectConfirm.type === 'all') && (
@@ -12758,10 +12583,6 @@ export default function App() {
                           <span className="text-slate-500">Accumulated AIR</span>
                           <span className="text-white font-bold">{totalAir.toFixed(6)} AIR</span>
                         </div>
-                        <div className="flex justify-between text-xs mb-2">
-                          <span className="text-slate-500">Service Fee (10%)</span>
-                          <span className="text-emerald-400 font-bold">{feeAir.toFixed(6)} AIR</span>
-                        </div>
                       </>
                     )}
                     {(showCollectConfirm.type === 'rlusd' || showCollectConfirm.type === 'all') && (
@@ -12769,10 +12590,6 @@ export default function App() {
                         <div className="flex justify-between text-xs">
                           <span className="text-slate-500">Accumulated RLUSD</span>
                           <span className="text-white font-bold">{totalRlusd.toFixed(6)} RLUSD</span>
-                        </div>
-                        <div className="flex justify-between text-xs mb-2">
-                          <span className="text-slate-500">Service Fee (10%)</span>
-                          <span className="text-blue-400 font-bold">{feeRlusd.toFixed(6)} RLUSD</span>
                         </div>
                       </>
                     )}
@@ -12807,7 +12624,7 @@ export default function App() {
                   onClick={() => collectRewards(showCollectConfirm.minerId!, showCollectConfirm.type, true)}
                   className="flex-1 py-4 bg-gradient-to-br from-emerald-600 to-emerald-400 text-white rounded-2xl font-black shadow-xl shadow-emerald-500/20"
                 >
-                  PAY FEE & COLLECT
+                  COLLECT
                 </button>
               </div>
             </motion.div>

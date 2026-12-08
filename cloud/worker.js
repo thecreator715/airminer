@@ -1,4 +1,5 @@
-// AIRMINER shared data for the static site: claim records and the online list. No keys, no money.
+// AIRMINER shared data for the static site: claims, the online list, the wallet registry and admin grants.
+// No wallet keys. The admin password is the ADMIN_PASSWORD secret.
 const ORIGINS = ['https://thecreator715.github.io', 'http://localhost:3000', 'https://airminer.app'];
 const P = 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2fn;
 const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
@@ -87,7 +88,56 @@ export async function verifySignature(message, signature, publicKey) {
 const ADDRESS = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
 const network = (v) => (v === 'LUMA' ? 'LUMA' : 'XRPL');
 const count = (v) => Math.max(0, Math.min(100000, Math.floor(Number(v)) || 0));
+const count0 = (v) => Math.max(0, Math.floor(Number(v)) || 0);
 const amount = (v) => (Number.isFinite(Number(v)) ? String(v).slice(0, 24) : '0');
+
+const MAX_GIFT = 100;
+const grantOut = (r) => ({ miners: r?.miners || 0, boost: r?.boost || 0, turboUntil: r?.turbo_until || 0, blocked: !!r?.blocked, since: r?.since || 0 });
+
+async function grantsFor(DB, net, address) {
+  const { results } = await DB.prepare("SELECT * FROM grants WHERE network = ?1 AND address IN (?2, '*')").bind(net, address).all();
+  const own = grantOut(results.find((r) => r.address === address));
+  const all = grantOut(results.find((r) => r.address === '*'));
+  // '*' is an event for everyone: boost and turbo only.
+  return { ...own, boost: own.boost + all.boost, turboUntil: Math.max(own.turboUntil, all.turboUntil) };
+}
+
+async function admin(req, env, path, body, json) {
+  if (!env.ADMIN_PASSWORD) return json({ error: 'Admin is not set up on the server' }, 503);
+  const ip = req.headers.get('CF-Connecting-IP') || 'local';
+  const now = Date.now();
+  // Slow down password guessing, per address and overall.
+  const { results: fails } = await env.DB.prepare('SELECT ip FROM admin_fails WHERE at > ?').bind(now - 900000).all();
+  if (fails.filter((f) => f.ip === ip).length >= 5 || fails.length >= 40) return json({ error: 'Too many wrong passwords. Wait 15 minutes.' }, 429);
+  const [a, b] = await Promise.all([String(body.password || ''), env.ADMIN_PASSWORD].map((v) => sha('SHA-256', new TextEncoder().encode(v))));
+  if (a.reduce((d, v, i) => d | (v ^ b[i]), 0) !== 0) {
+    await env.DB.prepare('INSERT INTO admin_fails (ip, at) VALUES (?, ?)').bind(ip, now).run();
+    return json({ error: 'Wrong password' }, 401);
+  }
+  const rows = async (sql) => { try { return (await env.DB.prepare(sql).all()).results; } catch { return []; } };
+  if (path === 'overview') {
+    return json({
+      now,
+      wallets: (await rows('SELECT * FROM wallets ORDER BY last_seen DESC LIMIT 2000')).map((r) => ({ ...JSON.parse(r.data), network: r.network, address: r.address, firstSeen: r.first_seen, lastSeen: r.last_seen })),
+      grants: (await rows('SELECT * FROM grants')).map((r) => ({ network: r.network, address: r.address, ...grantOut(r) })),
+      claims: await rows('SELECT network, address, type, at FROM claims ORDER BY at DESC LIMIT 500'),
+      payouts: await rows('SELECT chain, asset, amount, address, hash, at FROM payout_log ORDER BY at DESC LIMIT 500'),
+    });
+  }
+  if (path === 'grant') {
+    const net = network(body.network);
+    const address = body.address;
+    if (address !== '*' && !ADDRESS.test(address || '')) return json({ error: 'Not a wallet address' }, 400);
+    const int = (v, max) => Math.max(0, Math.min(max, Math.floor(Number(v)) || 0));
+    const old = await env.DB.prepare('SELECT since, miners FROM grants WHERE network = ? AND address = ?').bind(net, address).first();
+    const miners = address === '*' ? 0 : int(body.miners, MAX_GIFT);
+    const hours = int(body.turboHours, 720);
+    await env.DB.prepare('INSERT INTO grants (network, address, miners, boost, turbo_until, blocked, since) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(network, address) DO UPDATE SET miners = ?3, boost = ?4, turbo_until = ?5, blocked = ?6, since = ?7')
+      .bind(net, address, miners, int(body.boost, 1000), hours ? now + hours * 3600000 : 0, address !== '*' && body.blocked ? 1 : 0, old?.miners && old.since ? old.since : now).run();
+    return json({ success: true, grant: await grantsFor(env.DB, net, address) });
+  }
+  return json({ error: 'Not found' }, 404);
+}
 
 export default {
   async fetch(req, env) {
@@ -110,6 +160,11 @@ export default {
       if (url.pathname === '/api/health') return json({ status: 'ok' });
       if (url.pathname === '/api/luma/status') return json({ ready: false, address: null });
       if (url.pathname === '/api/luma/collect') return json({ error: 'LUMA payouts are not switched on yet.' }, 503);
+
+      const adminPath = url.pathname.match(/^\/api\/admin\/(overview|grant)$/);
+      if (adminPath && req.method === 'POST') return await admin(req, env, adminPath[1], body, json);
+      const grants = url.pathname.match(/^\/api\/grants\/([^/]+)$/);
+      if (grants && req.method === 'GET' && ADDRESS.test(grants[1])) return json(await grantsFor(env.DB, network(url.searchParams.get('network')), grants[1]));
 
       const claim = url.pathname.match(/^\/api\/claims\/(free-miner|airdrop)$/);
       if (claim && req.method === 'POST') {
@@ -137,6 +192,10 @@ export default {
           };
           await env.DB.prepare('INSERT INTO presence (address, data, at) VALUES (?1, ?2, ?3) ON CONFLICT(address) DO UPDATE SET data = ?2, at = ?3')
             .bind(body.address, JSON.stringify(data), now).run();
+          // The permanent registry the admin page reads. Reported by the app, so informational only.
+          const record = { ...data, activeMiners: count(body.activeMiners), airNodes: count(body.airNodes), boosts: count(body.boosts), mbps: count(body.mbps), gpu: !!body.gpu, lastCollect: count0(body.lastCollect) };
+          await env.DB.prepare('INSERT INTO wallets (network, address, data, first_seen, last_seen) VALUES (?1, ?2, ?3, ?4, ?4) ON CONFLICT(network, address) DO UPDATE SET data = ?3, last_seen = ?4')
+            .bind(network(body.network), body.address, JSON.stringify(record), now).run();
         }
         await env.DB.prepare('DELETE FROM presence WHERE at < ?').bind(now - 180000).run();
         const { results } = await env.DB.prepare('SELECT data, at FROM presence ORDER BY at DESC LIMIT 200').all();

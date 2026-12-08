@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, ArrowLeftRight, Calculator, Coins, Cpu, Download, Globe, Info, LayoutDashboard, Lock, Radio, Server, Settings, Users, Wallet as WalletIcon } from 'lucide-react';
+import { Activity, ArrowLeftRight, Calculator, Coins, Cpu, Download, Globe, Info, LayoutDashboard, Lock, PieChart, Radio, Server, Settings, Users, Wallet as WalletIcon } from 'lucide-react';
 
 const ICONS: Record<string, React.ElementType> = {
-  dashboard: LayoutDashboard, miners: Cpu, estimates: Calculator, wallets: WalletIcon, swap: ArrowLeftRight, 'purchase-air': Coins,
+  dashboard: LayoutDashboard, miners: Cpu, estimates: Calculator, portfolio: PieChart, gpu: Cpu, wallets: WalletIcon, swap: ArrowLeftRight, 'purchase-air': Coins,
   'xrpx-vault': Lock, 'air-nodes': Server, 'master-nodes': Globe, 'global-miners': Users, activity: Activity, about: Info, settings: Settings,
 };
 import { ChainClient } from '../chain/client';
@@ -49,6 +49,8 @@ const TITLES: Record<string, [string, string]> = {
   dashboard: ['System Overview', 'Live mining performance and network status'],
   miners: ['Mining Fleet', 'Run, boost and collect from every miner'],
   estimates: ['Estimates', 'Projected output at your current speed'],
+  gpu: ['GPU Miner', 'Buy, run and track the GPU miner'],
+  portfolio: ['Portfolio', 'Everything this wallet earned, spent and holds, on both chains'],
   wallets: ['Wallets', 'Create, import and manage accounts'],
   swap: ['Swap & Liquidity', 'Trade on the on-ledger AMM'],
   'purchase-air': ['Purchase Tokens', 'Buy straight from your wallet'],

@@ -22,8 +22,7 @@ const MAX_MBPS = 100;                     // ceiling per miner, boosts included
 export const PER_MINER_PER_SEC = MAX_MBPS * 1 * RATE;   // 1 Mbps = 1 hash
 const AIR_PER_MINER_PER_SEC = MAX_MBPS * (100 / 86400);
 const MAX_WINDOW_S = 7 * 86400;           // unclaimed time counted at most
-const COOLDOWN_MS = 5 * 60 * 1000;
-const SIGNATURE_MS = 4 * 60 * 1000;       // shorter than the cooldown, so a request cannot be replayed
+const SIGNATURE_MS = 4 * 60 * 1000;
 
 export const collectMessage = (network: string, address: string, asset: string, amount: number, ts: number) =>
   `airminer-collect|${network}|${address}|${asset}|${amount}|${ts}`;
@@ -114,6 +113,8 @@ export interface Store {
   spent(chain: string, asset: string, since: number): Promise<number>;
   log(entry: { chain: string; asset: string; amount: number; address: string; hash: string; at: number }): Promise<void>;
   unlog(hash: string): Promise<void>;
+  /** What the admin gave this wallet, or whether payouts to it are stopped. */
+  grant?(chain: string, address: string): Promise<{ miners: number; since: number; blocked: boolean } | null>;
 }
 
 async function connect(nodes: string[]) {
@@ -128,7 +129,7 @@ async function connect(nodes: string[]) {
 async function history(c: Client, account: string) {
   const out: any[] = [];
   let marker: unknown;
-  for (let page = 0; page < 10; page++) {
+  for (let page = 0; page < 30; page++) {
     const r: any = await c.request({ command: "account_tx", account, limit: 200, marker } as any);
     out.push(...(r.result.transactions || []));
     marker = r.result.marker;
@@ -216,10 +217,14 @@ export async function collect(chain: Chain, env: Record<string, any>, store: Sto
     const now = Date.now();
     const before = await settle(c, store, key, asset, await store.get(key, asset));
     if (before === "wait") return [409, { error: "Your last payout is still confirming. Try again shortly." }];
-    if (before && now - before.last < COOLDOWN_MS) return [429, { error: "Collected recently. Wait 5 minutes." }];
+    // No cooldown, but a request signed before the last payout cannot be replayed.
+    if (before && Number(ts) <= before.last) return [409, { error: "This request was already used. Collect again." }];
 
     const txs = await history(c, address);
-    const { miners, since } = chain.entitlement(txs, address);
+    let { miners, since } = chain.entitlement(txs, address);
+    const gift = await store.grant?.(chain.id, address);
+    if (gift?.blocked) return [403, { error: "Payouts are stopped for this wallet. Contact the operator." }];
+    if (gift && gift.miners > 0) { miners += gift.miners; since = Math.min(since, gift.since); }
     if (!Number.isFinite(since)) return [403, { error: "No paid or minted miner was found for this wallet." }];
     const from = Math.max(before?.upto ?? since, now - MAX_WINDOW_S * 1000);
     let max = maxPayable(miners, from, now);
@@ -227,7 +232,7 @@ export async function collect(chain: Chain, env: Record<string, any>, store: Sto
     if (asset === chain.stable) {
       if (!usdActivated(txs, address, chain.feeWallets)) return [403, { error: `Activate ${chain.stable} first (one-time ${ACTIVATION_FEE} ${chain.native}).` }];
       const r: any = await c.request({ command: "amm_info", asset: { currency: "XRP" }, asset2: chain.stableAmount } as any).catch(() => null);
-      const price = r ? Number(r.result.amm.amount2.value) / Number(dropsToXrp(r.result.amm.amount)) : 0;
+      const price = r?.result?.amm ? Number(r.result.amm.amount2.value) / Number(dropsToXrp(r.result.amm.amount)) : 0;
       if (!(price > 0 && Number.isFinite(price))) return [503, { error: "No price available right now." }];
       max *= price;
     }

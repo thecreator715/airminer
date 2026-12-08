@@ -71,7 +71,7 @@ export interface ActivityLog {
   txHash?: string;
 }
 
-export type Page = 'dashboard' | 'miners' | 'oracle-miners' | 'wallets' | 'activity' | 'wallet-activity' | 'swap' | 'purchase-air' | 'xrpx-vault' | 'air-nodes' | 'master-nodes' | 'global-miners' | 'about' | 'estimates' | 'settings';
+export type Page = 'dashboard' | 'miners' | 'oracle-miners' | 'wallets' | 'activity' | 'wallet-activity' | 'swap' | 'purchase-air' | 'xrpx-vault' | 'air-nodes' | 'master-nodes' | 'global-miners' | 'about' | 'estimates' | 'settings' | 'portfolio' | 'gpu';
 
 export interface GlobalParticipant {
   address: string;
