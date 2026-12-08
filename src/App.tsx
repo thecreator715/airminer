@@ -1456,6 +1456,36 @@ export default function App() {
     }
   };
 
+  // Node reserves come from the ledger: each node's real AIR trust line, refreshed while on screen.
+  const nodeAddresses = Array.from(new Set([...masterNodes, ...globalMasterNodes].map(n => n.nodeAddress))).sort().join(',');
+  useEffect(() => {
+    if (IS_LUMA || !nodeAddresses || (currentPage !== 'master-nodes' && currentPage !== 'dashboard')) return;
+    let alive = true;
+    const read = async () => {
+      if (document.hidden) return;
+      const client = new ChainClient(nodeUrl());
+      const held: Record<string, string> = {};
+      try {
+        await client.connect();
+        for (const account of nodeAddresses.split(',')) {
+          try {
+            const r: any = await client.request({ command: 'account_lines', account, peer: AIR_ISSUER, ledger_index: 'validated' });
+            held[account] = r.result.lines.find((l: any) => l.currency === AIR_CURRENCY)?.balance || '0';
+          } catch { /* keep the last known figure for this node */ }
+        }
+      } catch (e) { console.warn('Could not read node reserves', e); }
+      finally { client.disconnect().catch(() => {}); }
+      if (!alive) return;
+      const apply = (list: MasterNodeData[]) => list.some(n => held[n.nodeAddress] !== undefined && held[n.nodeAddress] !== n.airBalance)
+        ? list.map(n => held[n.nodeAddress] !== undefined ? { ...n, airBalance: held[n.nodeAddress] } : n) : list;
+      setMasterNodes(apply);
+      setGlobalMasterNodes(apply);
+    };
+    read();
+    const timer = setInterval(read, 30000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [nodeAddresses, currentPage, isFetchingGlobalNodes]);
+
   useEffect(() => {
     if (currentPage === 'master-nodes') {
       fetchGlobalMasterNodes();

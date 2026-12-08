@@ -135,6 +135,14 @@
   .dk-metrics{grid-template-columns:1fr 1fr}
   .dk-metrics>div:last-child:nth-child(odd){grid-column:1/-1}
   .dk-node .dk-seg{display:grid;grid-template-columns:repeat(3,1fr)}
+  .dk-orb{width:54px;height:54px}
+  .dk-node-top{gap:12px}
+  .dk-id h4{white-space:normal;font-size:17px;line-height:1.2}
+  .dk-reserve b{font-size:28px;overflow-wrap:anywhere}
+  .dk-body{min-height:0;gap:10px}
+  .dk-body .dk-tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .dk-body .dk-tile{padding:9px 12px;border-radius:14px}
+  .dk-body .dk-tile b{margin-top:2px;font-size:16px}
   .dk-node-top,.dk-reserve,.dk-body,.dk-foot{padding-left:16px;padding-right:16px}
   .dk-node .dk-seg{margin:0 16px}
   .dk-panel{padding:18px}
