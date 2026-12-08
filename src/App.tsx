@@ -85,6 +85,8 @@ import { MinerCard } from './ui/minerCard';
 import { recordEarnings } from './chain/earnings';
 import { gpuMbps } from './chain/gpu';
 import { AirNodes } from './ui/airNodes';
+import { AboutPage } from './ui/about';
+import { FreeMinerBanner } from './ui/freeMiner';
 import { MasterNodeCard } from './ui/masterNodeCard';
 import { PayoutBalances } from './ui/payoutBalances';
 import { PortfolioPage } from './ui/portfolio';
@@ -275,7 +277,6 @@ export default function App() {
 
   const [currentPage, setCurrentPage] = useState<Page>('dashboard');
   const [minerTab, setMinerTab] = useState<'all' | 'platform' | 'oracle' | 'air-node' | 'master-node'>('platform');
-  const [aboutTab, setAboutTab] = useState<'platform' | 'token'>('platform');
   const [wallets, setWallets] = useState<WalletData[]>([]);
   const [miners, setMiners] = useState<MinerData[]>([]);
   const [totalOracleNFTs, setTotalOracleNFTs] = useState(0);
@@ -4469,6 +4470,11 @@ export default function App() {
   }, [giftAddress, grantTick]);
 
   const hasClaimedFreeMiner = (activeWallet && activeWallet.freeMinerClaimed) || miners.some(m => m.walletAddress === activeWallet?.address && m.category === 'free');
+  const freeMinerBanner = activeWallet && !hasClaimedFreeMiner ? (
+    <FreeMinerBanner key={activeWallet.address} address={activeWallet.address} inactive={activeWallet.isActivated === false}
+      onClaim={() => { setMinerTab('platform'); setPurchaseQuantity(1); setPurchaseMinerName(''); purchaseMiner(true); }}
+      onRecheck={() => refreshBalance(activeWalletIndex!)} />
+  ) : null;
   
   const toggleFavorite = (minerId: string) => {
     setMiners(prev => prev.map(m => m.id === minerId ? { ...m, isFavorite: !m.isFavorite } : m));
@@ -6529,16 +6535,9 @@ export default function App() {
           <GpuPage address={activeWallet?.address} seed={activeWallet?.seed}
             activeMiners={miners.filter(m => m.status === 'active' && m.walletAddress === activeWallet?.address).length} />
         )}
+        {currentPage === 'miners' && freeMinerBanner}
         {(currentPage === 'dashboard' || currentPage === 'wallets') && (
-          <div className="mb-6 empty:mb-0"><UsdActivation address={activeWalletIndex !== null ? wallets[activeWalletIndex]?.address : undefined} seed={activeWalletIndex !== null ? wallets[activeWalletIndex]?.seed : undefined} /><SpeedCard />{activeWalletIndex !== null && !hasClaimedFreeMiner && (
-              <div className="glass-card rounded-2xl border border-emerald-500/40 p-4 mb-6 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="text-sm font-bold text-white">Your free {CHAIN.name} miner is ready</div>
-                  <div className="text-xs text-slate-400">One per wallet. It is minted as an NFT, so the wallet needs a little {CHAIN.native} for the reserve and network fee.</div>
-                </div>
-                <button onClick={() => { setMinerTab('platform'); setPurchaseQuantity(1); setPurchaseMinerName(''); purchaseMiner(true); }} className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black">Claim free miner</button>
-              </div>
-            )}<OwedMints address={activeWalletIndex !== null ? wallets[activeWalletIndex]?.address : undefined} seed={activeWalletIndex !== null ? wallets[activeWalletIndex]?.seed : undefined} onMinted={(type, tokenId) => setMiners(prev => prev.some(m => m.nftTokenId === tokenId) ? prev : [...prev, { id: generateUniqueId('m_'), name: `${type === 'oracle' ? 'Oracle Node' : 'Miner'} #${prev.length + 1}`, purchaseDate: Date.now(), status: 'active', accumulatedXrp: 0, accumulatedAir: 0, accumulatedRlusd: 0, multiplier: 1, boostLevel: 0, serviceFeePaidUntil: Date.now() + SERVICE_FEE_DURATION_MS, lastPaid: Date.now(), lastCollectTime: Date.now(), category: 'paid', minerType: type, nftTokenId: tokenId, walletAddress: wallets[activeWalletIndex!].address }])} /><LumaImport hasWallets={wallets.length > 0} onImport={(list) => { setWallets(list); setActiveWalletIndex(0); }} /></div>
+          <div className="mb-6 empty:mb-0"><UsdActivation address={activeWalletIndex !== null ? wallets[activeWalletIndex]?.address : undefined} seed={activeWalletIndex !== null ? wallets[activeWalletIndex]?.seed : undefined} /><SpeedCard />{freeMinerBanner}<OwedMints address={activeWalletIndex !== null ? wallets[activeWalletIndex]?.address : undefined} seed={activeWalletIndex !== null ? wallets[activeWalletIndex]?.seed : undefined} onMinted={(type, tokenId) => setMiners(prev => prev.some(m => m.nftTokenId === tokenId) ? prev : [...prev, { id: generateUniqueId('m_'), name: `${type === 'oracle' ? 'Oracle Node' : 'Miner'} #${prev.length + 1}`, purchaseDate: Date.now(), status: 'active', accumulatedXrp: 0, accumulatedAir: 0, accumulatedRlusd: 0, multiplier: 1, boostLevel: 0, serviceFeePaidUntil: Date.now() + SERVICE_FEE_DURATION_MS, lastPaid: Date.now(), lastCollectTime: Date.now(), category: 'paid', minerType: type, nftTokenId: tokenId, walletAddress: wallets[activeWalletIndex!].address }])} /><LumaImport hasWallets={wallets.length > 0} onImport={(list) => { setWallets(list); setActiveWalletIndex(0); }} /></div>
         )}
         <AnimatePresence mode="wait">
           {currentPage === 'dashboard' && (
@@ -9094,359 +9093,9 @@ export default function App() {
             </motion.div>
           )}
 
-          {currentPage === 'about' && (
-            <motion.div
-              key="about"
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -20 }}
-              className="space-y-8 max-w-7xl w-full mx-auto"
-            >
-              <div className="text-center space-y-4">
-                <div className="w-20 h-20 blue-gradient rounded-3xl flex items-center justify-center glow-blue mx-auto mb-6">
-                  <Zap className="text-white fill-white/20" size={40} />
-                </div>
-                <h2 className="text-4xl font-black text-white tracking-tighter glow-text">ABOUT AIRMINER</h2>
-                <p className="text-slate-400 text-lg max-w-2xl mx-auto leading-relaxed">
-                  The most advanced decentralized mining infrastructure on the XRP Ledger. 
-                  Harnessing real-time internet speeds as <span className="text-white font-bold">Hashrate</span> to secure the future of finance.
-                </p>
-              </div>
+          {currentPage === 'about' && <AboutPage go={setCurrentPage} />}
 
-              {/* Tab Switcher */}
-              <div className="flex justify-center mb-8">
-                <div className="flex p-1 bg-white/5 rounded-2xl border border-white/10 w-full max-w-md">
-                  <button
-                    onClick={() => setAboutTab('platform')}
-                    className={cn(
-                      "flex-1 py-3 px-6 rounded-xl font-bold text-sm transition-all",
-                      aboutTab === 'platform' ? "bg-blue-500 text-white shadow-lg" : "text-slate-400 hover:text-white hover:bg-white/5"
-                    )}
-                  >
-                    PLATFORM
-                  </button>
-                  <button data-air=""
-                    onClick={() => setAboutTab('token')}
-                    className={cn(
-                      "flex-1 py-3 px-6 rounded-xl font-bold text-sm transition-all",
-                      aboutTab === 'token' ? "bg-blue-500 text-white shadow-lg" : "text-slate-400 hover:text-white hover:bg-white/5"
-                    )}
-                  >
-                    $AIR TOKEN
-                  </button>
-                </div>
-              </div>
-
-              {aboutTab === 'platform' && (
-                <motion.div
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="space-y-8"
-                >
-                  {/* Hero Section */}
-                  <div className="glass-card p-10 relative overflow-hidden group">
-                    <div className="absolute inset-0 bg-gradient-to-br from-blue-500/10 via-transparent to-purple-500/10 opacity-50" />
-                    <div className="relative z-10 space-y-4">
-                      <h3 className="text-3xl font-black text-white tracking-tight">The AIRMINER Ecosystem</h3>
-                      <p className="text-slate-400 text-lg leading-relaxed max-w-3xl">
-                        AIRMINER is a revolutionary decentralized infrastructure platform built on the XRP Ledger. By bridging real-world network bandwidth with blockchain consensus, we've created a sustainable, high-yield ecosystem for miners, node operators, and token holders.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                    {/* Consensus */}
-                    <div className="glass-card p-8 space-y-6">
-                      <div className="flex items-center gap-4 text-blue-400">
-                        <div className="w-12 h-12 rounded-2xl bg-blue-500/10 flex items-center justify-center">
-                          <Cpu size={24} />
-                        </div>
-                        <h3 className="text-xl font-black tracking-tight">Proof-of-Throughput</h3>
-                      </div>
-                      <div className="space-y-4 text-slate-400 text-sm leading-relaxed">
-                        <p>
-                          AIRMINER utilizes a proprietary <span className="text-white font-bold">Proof-of-Throughput</span> consensus mechanism. 
-                          Unlike traditional energy-intensive ASIC mining, your hashrate is directly proportional to your network cluster's bandwidth (Mbps) and the hardware you deploy.
-                        </p>
-                        <div className="p-4 bg-white/5 rounded-xl border border-white/10 font-mono text-[10px] text-blue-300">
-                          Hashrate Ratio = 1:1 (1 Mbps = 1 Hash Power)<br/>
-                          Variable APY = ~365% (Based on active Hash Power)
-                        </div>
-                        <p>
-                          This eco-friendly approach ensures that network security scales linearly with decentralized bandwidth provision, rewarding operators in real-time.
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Hardware */}
-                    <div className="glass-card p-8 space-y-6">
-                      <div className="flex items-center gap-4 text-purple-400">
-                        <div className="w-12 h-12 rounded-2xl bg-purple-500/10 flex items-center justify-center">
-                          <HardDrive size={24} />
-                        </div>
-                        <h3 className="text-xl font-black tracking-tight">Mining Hardware</h3>
-                      </div>
-                      <div className="space-y-4 text-slate-400 text-sm leading-relaxed">
-                        <p>
-                          Deploy a diverse fleet of virtual mining hardware to maximize your yield. Each tier offers unique advantages and scaling capabilities.
-                        </p>
-                        <ul className="space-y-3">
-                          <li className="flex items-start gap-2">
-                            <div className="w-1.5 h-1.5 rounded-full bg-slate-400 mt-1.5 shrink-0" />
-                            <span><strong className="text-white">Free Miners:</strong> Entry-level hardware to begin your journey. Generates base yield with zero upfront cost.</span>
-                          </li>
-                          <li className="flex items-start gap-2">
-                            <div className="w-1.5 h-1.5 rounded-full bg-blue-400 mt-1.5 shrink-0" />
-                            <span><strong className="text-white">Platform Miners:</strong> Standard hardware ({MINER_PRICE_XRP} XRP) providing reliable, scalable hash power.</span>
-                          </li>
-                          <li className="flex items-start gap-2">
-                            <div className="w-1.5 h-1.5 rounded-full bg-purple-400 mt-1.5 shrink-0" />
-                            <span><strong className="text-white">Oracle Miners:</strong> Premium NFT hardware (100 XRP) delivering a massive 100 Mbps base speed.</span>
-                          </li>
-                        </ul>
-                      </div>
-                    </div>
-
-                    {/* Air Nodes */}
-                    <div className="glass-card p-8 space-y-6">
-                      <div className="flex items-center gap-4 text-emerald-400">
-                        <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 flex items-center justify-center">
-                          <Server size={24} />
-                        </div>
-                        <h3 className="text-xl font-black tracking-tight">Air Nodes & NFTs</h3>
-                      </div>
-                      <div data-air="" className="space-y-4 text-slate-400 text-sm leading-relaxed">
-                        <p>
-                          <span className="text-white font-bold">Air Nodes</span> are specialized NFT infrastructure that permanently boost your entire fleet's capabilities.
-                        </p>
-                        <p>
-                          Purchasing an Air Node (10 XRP) triggers a deflationary event where the fee wallet burns <span className="text-emerald-400 font-bold">100,000 AIR</span>. In return, the node grants a permanent <span className="text-white font-bold">+10 Mbps</span> global boost and slowly earns back 100% of the burned AIR (100,000 AIR) over 365 days (50% APY).
-                        </p>
-                        <div className="p-3 bg-emerald-500/10 rounded-xl border border-emerald-500/20 text-emerald-400 font-bold text-xs flex items-center gap-2">
-                          <Zap size={14} />
-                          Purchasing an Air Node activates 24H Global Turbo Mode!
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* XRPL Integration */}
-                    <div className="glass-card p-8 space-y-6">
-                      <div className="flex items-center gap-4 text-amber-400">
-                        <div className="w-12 h-12 rounded-2xl bg-amber-500/10 flex items-center justify-center">
-                          <ShieldCheck size={24} />
-                        </div>
-                        <h3 className="text-xl font-black tracking-tight">XRPL Integration</h3>
-                      </div>
-                      <div className="space-y-4 text-slate-400 text-sm leading-relaxed">
-                        <p>
-                          All rewards are settled via <span className="text-white font-bold">Atomic Transactions</span> on the XRP Ledger, ensuring sub-second finality and cryptographic security.
-                        </p>
-                        <p>There are <span className="text-white font-bold">no service or collection fees</span>. Buying miners is the only charge, and you can collect rewards as often as you like.</p>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Telemetry */}
-                  <div className="glass-card p-8 space-y-8">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-4 text-blue-400">
-                        <div className="w-12 h-12 rounded-2xl bg-blue-500/10 flex items-center justify-center">
-                          <Activity size={24} />
-                        </div>
-                        <h3 className="text-xl font-black tracking-tight">Advanced Telemetry</h3>
-                      </div>
-                      <div className="flex items-center gap-2 px-4 py-2 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 text-[10px] font-bold">
-                        <div className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
-                        LIVE NETWORK DATA
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
-                      <div className="space-y-1">
-                        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Protocol</span>
-                        <div className="text-lg font-black text-white">XRPL v2.1.0</div>
-                      </div>
-                      <div className="space-y-1">
-                        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Consensus</span>
-                        <div className="text-lg font-black text-white">UNL Validated</div>
-                      </div>
-                      <div className="space-y-1">
-                        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Latency</span>
-                        <div className="text-lg font-black text-white">~120ms</div>
-                      </div>
-                      <div className="space-y-1">
-                        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Uptime</span>
-                        <div className="text-lg font-black text-white">99.99%</div>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8 pt-8 border-t border-white/5">
-                      <div className="space-y-4">
-                        <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest">Network Topology</h4>
-                        <div className="space-y-3">
-                          <div className="flex justify-between items-center p-3 rounded-xl bg-white/5 border border-white/10">
-                            <span className="text-[10px] font-bold text-slate-400">Relay Nodes</span>
-                            <span className="text-xs font-black text-white">Active (1,240)</span>
-                          </div>
-                          <div className="flex justify-between items-center p-3 rounded-xl bg-white/5 border border-white/10">
-                            <span className="text-[10px] font-bold text-slate-400">Cluster Efficiency</span>
-                            <span className="text-xs font-black text-emerald-400">98.4%</span>
-                          </div>
-                          <div className="flex justify-between items-center p-3 rounded-xl bg-white/5 border border-white/10">
-                            <span className="text-[10px] font-bold text-slate-400">Global Bandwidth</span>
-                            <span className="text-xs font-black text-blue-400">~4.2 Tbps</span>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="space-y-4">
-                        <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest">Recent Activity Ledger</h4>
-                        <div className="space-y-3 max-h-[160px] overflow-y-auto pr-2 custom-scrollbar">
-                          {activityLogs.map(log => (
-                            <div key={log.id} className="flex items-center justify-between py-2 border-b border-white/5 last:border-0">
-                              <div className="flex items-center gap-3">
-                                <div className={cn(
-                                  "w-1.5 h-1.5 rounded-full",
-                                  log.type === 'purchase' ? 'bg-blue-500' : 
-                                  log.type === 'collect' ? 'bg-emerald-500' : 
-                                  log.type === 'air-node' ? 'bg-amber-400' : 'bg-purple-500'
-                                )} />
-                                <div className="text-[10px] font-bold text-white truncate max-w-[120px]">{log.message}</div>
-                              </div>
-                              <div className="text-[9px] font-black text-blue-400">{log.amount || '-'}</div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </motion.div>
-              )}
-
-            {aboutTab === 'token' && (
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="space-y-8"
-              >
-                {/* Hero Section */}
-                <div className="glass-card p-10 relative overflow-hidden group">
-                  <div className="absolute inset-0 bg-gradient-to-br from-emerald-500/10 via-transparent to-blue-500/10 opacity-50" />
-                  <div className="relative z-10 space-y-4">
-                    <h3 className="text-3xl font-black text-white tracking-tight">The $AIR Token</h3>
-                    <p className="text-slate-400 text-lg leading-relaxed max-w-3xl">
-                      $AIR is the native utility and governance token of the AIRMINER ecosystem, built securely on the XRP Ledger. It powers the decentralized infrastructure, rewards participants, and acts as the primary medium of exchange across all platform features.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  <div className="glass-card p-6 flex flex-col items-center text-center border-blue-500/20">
-                    <div className="w-12 h-12 rounded-full bg-blue-500/20 flex items-center justify-center text-blue-400 mb-4">
-                      <Coins size={24} />
-                    </div>
-                    <div className="text-sm font-bold text-slate-500 mb-1">TOTAL SUPPLY</div>
-                    <div className="text-2xl font-black text-white">100 Billion</div>
-                    <div className="text-xs text-slate-400 mt-1">Hard Capped $AIR</div>
-                  </div>
-                  
-                  <div className="glass-card p-6 flex flex-col items-center text-center border-emerald-500/20">
-                    <div className="w-12 h-12 rounded-full bg-emerald-500/20 flex items-center justify-center text-emerald-400 mb-4">
-                      <Rocket size={24} />
-                    </div>
-                    <div className="text-sm font-bold text-slate-500 mb-1">DIRECT PRICE</div>
-                    <div className="text-2xl font-black text-white">0.0001 XRP</div>
-                    <div className="text-xs text-slate-400 mt-1">Per $AIR Token</div>
-                  </div>
-
-                  <div className="glass-card p-6 flex flex-col items-center text-center border-purple-500/20">
-                    <div className="w-12 h-12 rounded-full bg-purple-500/20 flex items-center justify-center text-purple-400 mb-4">
-                      <Activity size={24} />
-                    </div>
-                    <div className="text-sm font-bold text-slate-500 mb-1">TOTAL AIRDROP</div>
-                    <div className="text-2xl font-black text-white">1 Billion</div>
-                    <div className="text-xs text-slate-400 mt-1">1% of Total Supply</div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                  {/* Mining & Staking */}
-                  <div className="glass-card p-8 space-y-6">
-                    <div className="flex items-center gap-4 text-emerald-400">
-                      <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 flex items-center justify-center">
-                        <TrendingUp size={24} />
-                      </div>
-                      <h3 className="text-xl font-black tracking-tight">Mining & Staking</h3>
-                    </div>
-                    <div className="space-y-4 text-slate-400 text-sm leading-relaxed">
-                      <p>
-                        Active miners continuously earn $AIR based on their Hashrate. But the earning doesn't stop there.
-                      </p>
-                      <p>
-                        Holding $AIR in your connected wallet automatically stakes it, earning up to <span className="text-emerald-400 font-bold">50% APY</span> in passive rewards. This dual-yield system ensures maximum capital efficiency for ecosystem participants.
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Deflationary Mechanics */}
-                  <div className="glass-card p-8 space-y-6">
-                    <div className="flex items-center gap-4 text-rose-400">
-                      <div className="w-12 h-12 rounded-2xl bg-rose-500/10 flex items-center justify-center">
-                        <Zap size={24} />
-                      </div>
-                      <h3 className="text-xl font-black tracking-tight">Deflationary Mechanics</h3>
-                    </div>
-                    <div className="space-y-4 text-slate-400 text-sm leading-relaxed">
-                      <p>
-                        $AIR features built-in deflationary mechanics designed to reduce the circulating supply over time.
-                      </p>
-                      <p>
-                        Every time an <span className="text-white font-bold">Air Node</span> is purchased, the fee wallet permanently burns <span className="text-rose-400 font-bold">100,000 AIR</span> to the issuer. This continuous burning mechanism creates scarcity as the network grows.
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Direct Purchase */}
-                  <div className="glass-card p-8 space-y-6">
-                    <div className="flex items-center gap-4 text-blue-400">
-                      <div className="w-12 h-12 rounded-2xl bg-blue-500/10 flex items-center justify-center">
-                        <Coins size={24} />
-                      </div>
-                      <h3 className="text-xl font-black tracking-tight">Direct Purchase</h3>
-                    </div>
-                    <div className="space-y-4 text-slate-400 text-sm leading-relaxed">
-                      <p>
-                        You can purchase $AIR directly from the platform at a fixed rate of <span className="text-white font-bold">0.00001 XRP per token</span>.
-                      </p>
-                      <p>
-                        Direct purchases incur <span className="text-emerald-400 font-bold">0% App Fees</span>, ensuring you get the maximum value for your XRP. This provides a straightforward on-ramp for users looking to participate in staking or node acquisition.
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* The Airdrop */}
-                  <div className="glass-card p-8 space-y-6 border-purple-500/30 bg-purple-500/5">
-                    <div className="flex items-center gap-4 text-purple-400">
-                      <div className="w-12 h-12 rounded-2xl bg-purple-500/10 flex items-center justify-center">
-                        <Rocket size={24} />
-                      </div>
-                      <h3 className="text-xl font-black tracking-tight">The 1 Billion Airdrop</h3>
-                    </div>
-                    <div className="space-y-4 text-slate-400 text-sm leading-relaxed">
-                      <p>
-                        To bootstrap the network and reward early adopters, we are conducting a massive <span className="text-white font-bold">1 Billion $AIR Airdrop</span>.
-                      </p>
-                      <p>
-                        This represents exactly 1% of the total hard-capped supply. Participate by setting up a miner, holding tokens, and engaging with the AIRMINER ecosystem to secure your share of the airdrop.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            )}
-          </motion.div>
-        )}
-
-        {currentPage === 'settings' && <SettingsPage theme={theme} setTheme={setTheme} auto={autoCollectConfig} setAuto={setAutoCollectConfig} />}
+          {currentPage === 'settings' && <SettingsPage theme={theme} setTheme={setTheme} auto={autoCollectConfig} setAuto={setAutoCollectConfig} />}
 
         {/* Master Nodes Page */}
         {currentPage === 'master-nodes' && IS_LUMA && <XrplOnly feature="Master Nodes" />}
