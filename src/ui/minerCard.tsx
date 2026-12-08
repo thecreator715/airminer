@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, Copy, Cpu, Flame, Heart, Pause, Play, Radio, Rocket, Server, Square, Trash2, X, Zap, ArrowUpRight, Maximize2 } from 'lucide-react';
 import { CHAIN, IS_LUMA, nodeUrl } from '../chain/config';
 import { ChainClient } from '../chain/client';
 import { HASH_PER_MBPS } from '../chain/speed';
+import { EarningsChart } from './earningsChart';
 import './minerCard.css';
 
 export interface CardContext {
@@ -89,6 +90,8 @@ export function MinerCard({ miner: m, ctx, act }: { key?: string; miner: any; ct
         ))}
       </div>
 
+      <EarningsChart id={m.id} />
+
       <div>
         <div className="mc-perf"><span>Performance</span><b>{s.live.toFixed(1)} Mbps · {(s.live * HASH_PER_MBPS).toFixed(1)} H/s</b></div>
         <div className="mc-bar">{s.parts.map(([n, v, col]) => v > 0 && <span key={n} style={{ width: `${(v / cap) * 100}%`, background: col, opacity: s.live ? 1 : .25 }} />)}</div>
@@ -121,12 +124,6 @@ export function MinerCard({ miner: m, ctx, act }: { key?: string; miner: any; ct
   );
 }
 
-function Spark({ values, color }: { values: number[]; color: string }) {
-  const max = Math.max(...values, 1e-9);
-  const pts = values.map((v, i) => `${(i / Math.max(1, values.length - 1)) * 300},${58 - (v / max) * 52}`).join(' ');
-  return <svg viewBox="0 0 300 60" preserveAspectRatio="none" className="mc-spark"><polyline points={pts} fill="none" stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke" /></svg>;
-}
-
 /** Reads this token and every ledger transaction of the wallet that mentions it. */
 async function loadLedger(address: string, id: string) {
   const client = new ChainClient(nodeUrl(), { connectionTimeout: 7000 });
@@ -155,11 +152,8 @@ async function loadLedger(address: string, id: string) {
 }
 
 function Detail({ m, ctx, act, s, kind, onClose }: any) {
-  const history = useRef<{ speed: number[]; earned: number[] }>({ speed: [], earned: [] });
   const [ledger, setLedger] = useState<any>(null);
   const [error, setError] = useState('');
-  const push = (list: number[], v: number) => { list.push(v); if (list.length > 90) list.shift(); };
-  useEffect(() => { push(history.current.speed, s.live); push(history.current.earned, m.accumulatedXrp); });
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick(n => n + 1), 1000); return () => clearInterval(t); }, []);
   useEffect(() => {
@@ -194,10 +188,11 @@ function Detail({ m, ctx, act, s, kind, onClose }: any) {
             .map(([k, v]) => <div key={k}><small>{k}</small><b>{v}</b></div>)}
         </div>
 
-        <div className="mc-two">
-          <section><h5>Live speed (while open)</h5><Spark values={history.current.speed} color={kind.a} /></section>
-          <section><h5>Accumulated {CHAIN.native} (while open)</h5><Spark values={history.current.earned} color={kind.b} /></section>
-        </div>
+        <section>
+          <h5>Earnings today</h5>
+          <EarningsChart id={m.id} height={220} />
+          <p>Recorded on this device while it runs. Collecting does not reduce the total.</p>
+        </section>
 
         <section>
           <h5>Speed breakdown</h5>

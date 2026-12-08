@@ -80,6 +80,7 @@ import { serverCollect } from './chain/payout';
 import { internetMbps } from './chain/netspeed';
 import { SpeedCard } from './ui/speedCard';
 import { MinerCard } from './ui/minerCard';
+import { recordEarnings } from './chain/earnings';
 import { WalletData, MiningStats, MinerData, Page, ActivityLog, AirBoostState, MasterNodeData, GlobalParticipant } from './types';
 
 const FEE_WALLET_ADDRESS = CHAIN.feeWallet;
@@ -715,6 +716,17 @@ export default function App() {
       setConnectedNodeId(null);
     }
   }, [activeWalletIndex, wallets]);
+
+  useEffect(() => {
+    if (hydrated) recordEarnings(miners);
+  }, [miners, hydrated]);
+
+  // Miners shown as active must earn: start the mining clock after a reload or a single-miner start.
+  useEffect(() => {
+    if (hydrated && !miningStats.isMining && miners.some(m => m.status === 'active')) {
+      setMiningStats(prev => ({ ...prev, isMining: true }));
+    }
+  }, [hydrated, miners, miningStats.isMining]);
 
   // Save data to localStorage
   useEffect(() => {
@@ -1614,7 +1626,6 @@ export default function App() {
                 return prevMiners.map(miner => {
                     const isServiceFeePaid = isMinerFeePaid(miner, prevMiners);
                     let targetStatus = miner.status;
-                    if ((targetStatus === 'stopped' || targetStatus === 'paused') && isServiceFeePaid) targetStatus = 'active';
                     
                     if (targetStatus === 'active') {
                         if (!isServiceFeePaid) {
@@ -1709,7 +1720,6 @@ export default function App() {
           return prevMiners.map(miner => {
             const isServiceFeePaid = isMinerFeePaid(miner, prevMiners);
             let targetStatus = miner.status;
-            if ((targetStatus === 'stopped' || targetStatus === 'paused') && isServiceFeePaid) targetStatus = 'active';
             
             if (targetStatus === 'active') {
               if (!isServiceFeePaid) {

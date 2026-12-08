@@ -52,3 +52,13 @@
 .mc-detail p{font-size:11px;color:#64748b}
 .mc-id{font-size:11px;overflow-wrap:anywhere}
 .mc-spark{width:100%;height:60px}
+.mc-chart{border-radius:14px;border:1px solid rgba(148,163,184,.14);background:rgba(2,6,15,.55);padding:10px 12px;min-width:0}
+.mc-quotes{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:6px}
+.mc-quotes>div{flex:1;min-width:90px;font-variant-numeric:tabular-nums}
+.mc-quotes small{display:flex;align-items:center;gap:5px} .mc-quotes small i{width:6px;height:6px;border-radius:50%}
+.mc-quotes b{display:block;font-size:14px;font-weight:900}
+.mc-quotes em{font-style:normal;font-size:10px;color:#34d399}
+.mc-chart svg{width:100%;display:block;touch-action:pan-y;cursor:crosshair}
+.mc-chart .grid{stroke:rgba(148,163,184,.12);stroke-width:1;vector-effect:non-scaling-stroke}
+.mc-chart .cross{stroke:#94a3b8;stroke-width:1;stroke-dasharray:3 3}
+.mc-axis{display:flex;justify-content:space-between;gap:8px;font-size:9px;color:#64748b;margin-top:4px}
