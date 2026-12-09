@@ -74,6 +74,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { cn } from './lib/utils';
+import { keyOptions, registerSecp } from './chain/keys';
 import { CHAIN, IS_LUMA, nodeUrl, storageKey, wireAddress, displayAddress, pickNode, rotateNode, NETWORK } from './chain/config';
 import { ChainClient } from './chain/client';
 import { NetworkSwitch, TopBar, Hero, XrplOnly, LumaImport, useChainLabels, useCardSpotlight } from './ui/shell';
@@ -359,6 +360,7 @@ export default function App() {
   const [liquidityAction, setLiquidityAction] = useState<'add' | 'remove'>('add');
   const [newWalletName, setNewWalletName] = useState('');
   const [newWalletSeed, setNewWalletSeed] = useState('');
+  const [pickedKey, setPickedKey] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   // Swap Page State
@@ -1925,7 +1927,12 @@ export default function App() {
     try {
       let wallet: Wallet;
       if (newWalletSeed) {
-        wallet = Wallet.fromSeed(newWalletSeed.trim());
+        const opts = keyOptions(newWalletSeed);
+        if (!opts.length) { setError('That is not a secret key this app can read. It needs an s… family seed or a 32-character hex secret.'); return; }
+        const chosen = opts.find(o => o.address === pickedKey) || (opts.length === 1 ? opts[0] : null);
+        if (!chosen) { setError('This key opens more than one address. Tap the one that matches your wallet.'); return; }
+        if (chosen.secp) registerSecp(chosen.seed);
+        wallet = Wallet.fromSeed(chosen.seed);
       } else {
         wallet = Wallet.generate();
       }
@@ -1944,6 +1951,7 @@ export default function App() {
       setShowAddWallet(false);
       setNewWalletName('');
       setNewWalletSeed('');
+      setPickedKey('');
       setError(null);
     } catch (e) {
       setError('Invalid seed or generation error');
@@ -10654,11 +10662,21 @@ export default function App() {
                     Wallets are stored locally in your browser. Never share your seed.
                   </p>
                   {newWalletSeed && (() => {
-                    let addr = '';
-                    try { addr = Wallet.fromSeed(newWalletSeed.trim()).address; } catch { /* still typing */ }
-                    return addr
-                      ? <p className="text-[11px] text-emerald-300 mt-2 break-all" data-keep-chain>This key opens {displayAddress(addr)}{wallets.some(w => w.address === addr) ? ' (already saved here)' : ''}</p>
-                      : <p className="text-[11px] text-slate-500 mt-2">Not a valid secret key yet.</p>;
+                    const opts = keyOptions(newWalletSeed);
+                    if (!opts.length) return <p className="text-[11px] text-slate-500 mt-2">Not a readable secret key yet. Use an s… seed or a 32-character hex secret.</p>;
+                    return (
+                      <div className="mt-2 space-y-1.5" data-keep-chain>
+                        <p className="text-[11px] text-slate-400">{opts.length > 1 ? 'This secret opens different addresses depending on how the wallet made it. Tap yours:' : 'This key opens:'}</p>
+                        {opts.map(o => {
+                          const on = o.address === pickedKey || opts.length === 1;
+                          return (
+                            <button type="button" key={o.address} onClick={() => setPickedKey(o.address)} className={cn('block w-full text-left rounded-lg border px-3 py-2 text-[11px] break-all', on ? 'border-emerald-400/60 bg-emerald-400/10 text-emerald-200' : 'border-white/10 text-slate-300 hover:border-white/30')}>
+                              {displayAddress(o.address)}<span className="block text-slate-500">{o.how}{wallets.some(w => w.address === o.address) ? ' · already saved here' : ''}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
                   })()}
                 </div>
 
