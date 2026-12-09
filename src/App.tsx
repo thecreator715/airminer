@@ -146,6 +146,8 @@ const NITRO_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours
 const GLOBAL_NITRO_DURATION_MS = 60 * 60 * 1000; // 1 hour
 const COLLECTION_FEE_PERCENTAGE = 0; // Buying miners is the only charge.
 const EARNING_RATE_PER_SEC = 0.25625 / 31536000;
+// Account reserves differ by chain: LUMA asks for 0.1 + 0.02 per object, XRPL for 1 + 0.2.
+const RESERVE = IS_LUMA ? { base: 0.1, inc: 0.02 } : { base: 1, inc: 0.2 };
 const AIR_ISSUER = 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M';
 const AIR_CURRENCY = 'AIR';
 const RLUSD_ISSUER = CHAIN.stableIssuer;
@@ -1524,7 +1526,7 @@ export default function App() {
     const quantity = typeof purchaseQuantity === 'number' ? purchaseQuantity : 1;
     const price = 10 * quantity;
 
-    const reserve = wallet.reserveXrp || 1;
+    const reserve = wallet.reserveXrp || RESERVE.base;
     if (Number(wallet.balance) - reserve < price + 0.005) {
       setError(`Insufficient XRP balance. You need ${price} XRP (+ reserve and network fee) to purchase. Your spendable balance is ${(Number(wallet.balance) - reserve).toFixed(2)} XRP`);
       return;
@@ -1923,11 +1925,12 @@ export default function App() {
     try {
       let wallet: Wallet;
       if (newWalletSeed) {
-        wallet = Wallet.fromSeed(newWalletSeed);
+        wallet = Wallet.fromSeed(newWalletSeed.trim());
       } else {
         wallet = Wallet.generate();
       }
 
+      if (wallets.some(w => w.address === wallet.address)) { setError('This key is already saved here as another wallet.'); return; }
       const newWallet: WalletData = {
         address: wallet.address,
         seed: wallet.seed || '',
@@ -2866,7 +2869,7 @@ export default function App() {
     const wallet = wallets[activeWalletIndex];
     const feeAmount = miner.minerType === 'oracle' ? 0.10 : MINER_SERVICE_FEE_XRP;
 
-    const reserve = wallet.reserveXrp || 1;
+    const reserve = wallet.reserveXrp || RESERVE.base;
     if (Number(wallet.balance) - reserve < feeAmount + 0.005) {
       setTxModal({ isOpen: true, status: 'error', message: `Insufficient spendable balance. Need ${feeAmount} XRP (+ reserve and network fee). Your spendable balance is ${(Number(wallet.balance) - reserve).toFixed(2)} XRP`});
       return;
@@ -2944,7 +2947,7 @@ export default function App() {
     if (count === 0 || totalFee === 0 || expiredMiners.length === 0) return;
 
     const wallet = wallets[activeWalletIndex];
-    const reserve = wallet.reserveXrp || 1;
+    const reserve = wallet.reserveXrp || RESERVE.base;
     if (Number(wallet.balance) - reserve < totalFee + 0.005) {
       setTxModal({ isOpen: true, status: 'error', message: `Insufficient spendable balance. Need at least ${(totalFee + 0.005).toFixed(2)} XRP (you only have ${(Number(wallet.balance) - reserve).toFixed(2)} XRP available after reserve).`});
       return;
@@ -3269,7 +3272,7 @@ export default function App() {
     
     const wallet = wallets[activeWalletIndex];
     const price = (token === 'XRP' ? BOOST_PRICE_XRP : token === 'RLUSD' ? BOOST_PRICE_RLUSD : BOOST_PRICE_AIR) * quantity;
-    const reserve = wallet.reserveXrp || 1;
+    const reserve = wallet.reserveXrp || RESERVE.base;
     if (token === 'XRP' && Number(wallet.balance) - reserve < price + 0.005) {
       setError(`Insufficient XRP balance. You need ${price} XRP (+ reserve and network fee). Your spendable balance is ${(Number(wallet.balance) - reserve).toFixed(2)} XRP`);
       return;
@@ -3915,7 +3918,7 @@ export default function App() {
       
       let balance = '0';
       let isActivated = false;
-      let reserveXrp = 1; // Default base reserve
+      let reserveXrp = RESERVE.base; // Default base reserve
       let airBalance = '0';
       let rlusdBalance = '0';
 
@@ -3940,7 +3943,7 @@ export default function App() {
           account: wallet.address
         });
         const trustlineCount = linesResponse.result.lines.length;
-        reserveXrp = 1 + (0.2 * trustlineCount);
+        reserveXrp = RESERVE.base + (RESERVE.inc * trustlineCount);
 
         const airLine = linesResponse.result.lines.find((l: any) => l.currency === AIR_CURRENCY && l.account === AIR_ISSUER);
         if (airLine) {
@@ -8951,14 +8954,21 @@ export default function App() {
                               </span>
                             ) : wallet.isActivated ? (
                               <span className="text-xs text-emerald-400 font-bold flex items-center gap-1 bg-emerald-400/10 px-2 py-1 rounded-md">
-                                <ShieldCheck size={12} /> Activated (Reserve: {wallet.reserveXrp?.toFixed(2) || '1.00'} XRP)
+                                <ShieldCheck size={12} /> Activated (Reserve: {wallet.reserveXrp?.toFixed(2) || RESERVE.base.toFixed(2)} {CHAIN.native})
                               </span>
                             ) : (
                               <span className="text-xs text-rose-400 font-bold flex items-center gap-1 bg-rose-400/10 px-2 py-1 rounded-md">
-                                <AlertCircle size={12} /> Not Activated (Requires 1 XRP)
+                                <AlertCircle size={12} /> Not Activated (Requires {RESERVE.base} {CHAIN.native})
                               </span>
                             )}
                           </div>
+                          {IS_LUMA && wallet.isActivated === false && (
+                            <div className="mt-3 text-[11px] leading-relaxed text-slate-400" data-keep-chain>
+                              <p>No account exists on LUMA for this key. The ledger was just asked for <code className="text-emerald-300 break-all">{displayAddress(wallet.address)}</code> and answered "not found".</p>
+                              <p className="mt-1">Send it at least {RESERVE.base} LUMA to activate it. If your LUMA balance sits in another wallet (for example one made in Starsky), add that wallet's own secret key here instead.</p>
+                              {wallets.filter(w => w.address === wallet.address).length > 1 && <p className="mt-1 text-amber-300">Another saved wallet uses this same key, so they share one address and one balance.</p>}
+                            </div>
+                          )}
                         </div>
                         <div className="flex flex-wrap gap-2 w-full lg:w-auto">
                           {activeWalletIndex === index && (
@@ -10643,6 +10653,13 @@ export default function App() {
                   <p className="text-[10px] text-slate-500 mt-2">
                     Wallets are stored locally in your browser. Never share your seed.
                   </p>
+                  {newWalletSeed && (() => {
+                    let addr = '';
+                    try { addr = Wallet.fromSeed(newWalletSeed.trim()).address; } catch { /* still typing */ }
+                    return addr
+                      ? <p className="text-[11px] text-emerald-300 mt-2 break-all" data-keep-chain>This key opens {displayAddress(addr)}{wallets.some(w => w.address === addr) ? ' (already saved here)' : ''}</p>
+                      : <p className="text-[11px] text-slate-500 mt-2">Not a valid secret key yet.</p>;
+                  })()}
                 </div>
 
                 {error && (
